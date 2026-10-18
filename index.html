@@ -12,10 +12,25 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&family=Lalezar&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="رالي الرمال">
+  <meta name="screen-orientation" content="landscape">
+  <meta name="x5-orientation" content="landscape">
+  <meta name="x5-fullscreen" content="true">
+  <meta name="full-screen" content="yes">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐪</text></svg>">
 </head>
 <body>
   <canvas id="game"></canvas>
+  <div id="nogl" class="screen hidden">
+    <div class="panel">
+      <h2 class="title sm">رالي الرمال</h2>
+      <p class="status">متصفحك لا يدعم الرسوم ثلاثية الأبعاد (WebGL). جرّب تحديث المتصفح، أو افتح اللعبة في متصفح هواوي أو Chrome أو Edge، وتأكد من تفعيل «تسريع الأجهزة» في إعدادات المتصفح.</p>
+    </div>
+  </div>
 
   <!-- القائمة الرئيسية -->
   <section id="menu" class="screen">
@@ -63,6 +78,8 @@
       <div class="btns small">
         <button id="btn-join-manual" class="btn ghost">لدي رمز غرفة</button>
         <button id="btn-help" class="btn ghost">طريقة اللعب</button>
+        <button id="btn-fs" class="btn ghost">⛶ ملء الشاشة</button>
+        <button id="btn-install" class="btn ghost hidden">📲 ثبّت اللعبة</button>
       </div>
       <p id="status" class="status"></p>
     </div>
@@ -155,6 +172,8 @@
         <p>اختر «فريقان»: 🔴 الصقور ضد 🔵 الفهود. أسلحتك لا تصيب زملاءك. في السباق نقاط الفريق = مجموع نقاط مراكز أعضائه (١٠، ٨، ٦…)، وفي المعركة يفوز الفريق الذي يبقى أحد أعضائه.</p>
         <h3>سهم الخطر 🔺</h3>
         <p>عندما يلاحقك صقر أو شهاب يظهر سهم أحمر نحو جهته مع صفارة تتسارع كلما اقترب. جهّز درعاً أو العين الزرقاء!</p>
+        <h3>📲 تثبيتها كتطبيق (هواوي وأندرويد وآيفون)</h3>
+        <p><b>هواوي (هارموني):</b> افتح اللعبة في متصفح هواوي ← القائمة (⋮ أو ☰) ← «إضافة إلى سطح المكتب / الشاشة الرئيسية». <b>أندرويد (Chrome):</b> زر «📲 ثبّت اللعبة» في القائمة، أو القائمة ← «تثبيت التطبيق». <b>آيفون (Safari):</b> زر المشاركة ← «إضافة إلى الشاشة الرئيسية». بعدها تفتح من أيقونتها بملء الشاشة.</p>
         <h3>الحلبات</h3>
         <p><b>سباق:</b> 🏜️ كثبان الربع الخالي · 🏮 ليالي السوق القديم · 🌊 كورنيش الخليج · 🏔️ وادي رم · 🌙 ليل الصحراء · ⛰️ جبال الحجر</p>
         <p><b>معركة:</b> 🏰 ساحة القلعة · 🌴 واحة المعركة · 🏮 متاهة البازار · ⚓ ميناء الداو · 🗿 وادي الأعمدة</p>
@@ -217,6 +236,7 @@
       <div class="label">الإعدادات</div>
       <div id="pause-settings"></div>
       <button id="pause-sound" class="btn ghost wide">الصوت: يعمل 🔊</button>
+      <button id="pause-fs" class="btn ghost wide">⛶ ملء الشاشة</button>
       <div class="btns">
         <button id="pause-quit" class="btn ghost">الخروج إلى القائمة</button>
       </div>

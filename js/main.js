@@ -34,7 +34,16 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14) || 'متسابق';
 
 // ---------- المشهد ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true, canvas: $('game'), powerPreference: 'high-performance' });
+// بعض الأجهزة أو المتصفحات القديمة لا تدعم الرسوم ثلاثية الأبعاد: نعرض رسالة واضحة بدل شاشة فارغة
+function noWebGL() {
+  document.getElementById('nogl').classList.remove('hidden');
+  throw new Error('WebGL غير مدعوم');
+}
+(() => { try { const c = document.createElement('canvas'); if (!(c.getContext('webgl2') || c.getContext('webgl'))) noWebGL(); } catch (e) { noWebGL(); } })();
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, canvas: $('game'), powerPreference: 'high-performance' });
+} catch (e) { noWebGL(); }
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
@@ -222,6 +231,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     showScreen(null);
     $('hud').classList.remove('hidden');
     document.body.classList.add('racing');
+    if (input.isTouch && !isFullscreen()) toggleFullscreen(true);
     $('touch').classList.toggle('hidden', !input.isTouch);
     if (input.isTouch) {
       input.resetTouch();
@@ -1100,6 +1110,12 @@ function initMenu() {
   $('help-back').onclick = () => showScreen('menu');
   $('mute').onclick = () => { audio.init(); audio.toggleMute(); updateSoundLabels(); };
   updateSoundLabels();
+  $('btn-fs').onclick = () => toggleFullscreen();
+  $('pause-fs').onclick = () => toggleFullscreen();
+  $('btn-install').onclick = async () => {
+    if (installEvt) { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* تجاهل */ } installEvt = null; $('btn-install').classList.add('hidden'); }
+  };
+  if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) { $('btn-fs').classList.add('hidden'); $('pause-fs').classList.add('hidden'); }
   $('pause').onclick = () => setPause(true);
   $('pause-resume').onclick = () => setPause(false);
   $('pause-quit').onclick = () => leaveToMenu();
@@ -1191,6 +1207,35 @@ function selectCourse(id) {
   localStorageSet('rimal-course', id);
   startDemo(); // معاينة حية للحلبة في الخلفية
   if (net.isHost) broadcastLobby();
+}
+
+// ملء الشاشة مع تدوير أفقي (مفيد جداً على الجوال: يخفي شريط المتصفح)
+function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+async function toggleFullscreen(force) {
+  const el = document.documentElement;
+  try {
+    if (force === false || (force === undefined && isFullscreen())) {
+      if (isFullscreen()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else if (!isFullscreen()) {
+      await (el.requestFullscreen || el.webkitRequestFullscreen).call(el, { navigationUI: 'hide' });
+      if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch (e) { /* غير مدعوم في هذا المتصفح */ }
+  updateFsLabels();
+}
+function updateFsLabels() {
+  const t = isFullscreen() ? '⛶ إلغاء ملء الشاشة' : '⛶ ملء الشاشة';
+  for (const id of ['btn-fs', 'pause-fs']) { const el = $(id); if (el) el.textContent = t; }
+}
+document.addEventListener('fullscreenchange', updateFsLabels);
+document.addEventListener('webkitfullscreenchange', updateFsLabels);
+
+// التثبيت كتطبيق (يظهر الزر عندما يسمح المتصفح بذلك)
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('btn-install').classList.remove('hidden'); });
+addEventListener('appinstalled', () => { $('btn-install').classList.add('hidden'); installEvt = null; });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 
 function updateSoundLabels() {
