@@ -5,7 +5,7 @@ import { Arena } from './arena.js';
 import { COURSES, courseById } from './courses.js';
 import { disposeGroup, mergeStatic } from './scenery.js';
 const countMeshes = (g) => { let n = 0; g.traverse((o) => { if (o.isMesh) n++; }); return n; };
-import { Kart, CHARS, F, KART_GFX, TEAMS } from './kart.js';
+import { Kart, CHARS, F, KART_GFX, KART_TUNE, TEAMS } from './kart.js';
 import { EffectComposer } from '../lib/post/EffectComposer.js';
 import { RenderPass } from '../lib/post/RenderPass.js';
 import { UnrealBloomPass } from '../lib/post/UnrealBloomPass.js';
@@ -168,6 +168,8 @@ const S = {
   // مساعدة التوجيه في السباق: مفعّلة افتراضياً على الجوال
   assist: localStorageGet('rimal-assist') ? localStorageGet('rimal-assist') === '1' : input.isTouch,
   diff: ['easy', 'normal', 'hard'].includes(localStorageGet('rimal-diff')) ? localStorageGet('rimal-diff') : 'normal',
+  // سرعة اللعبة (خيار المباراة؛ في اللعب الجماعي يختارها المضيف للجميع)
+  gspeed: ['slow', 'normal', 'fast'].includes(localStorageGet('rimal-gspeed')) ? localStorageGet('rimal-gspeed') : 'normal',
   // خيارات اللعب: فرق، ونوع المعركة (أرواح أو اخطف الراية)
   teams: localStorageGet('rimal-teams') === '1',
   bmode: ['points', 'lives', 'flag'].includes(localStorageGet('rimal-bmode')) ? localStorageGet('rimal-bmode') : 'points',
@@ -184,6 +186,7 @@ const S = {
 };
 const myId = () => (S.solo ? 'me' : net.id);
 const isFlag = () => isBattle() && S.cur.bmode === 'flag';
+const GSPEED = { slow: 0.65, normal: 0.8, fast: 1 };
 const isPoints = () => isBattle() && S.cur.bmode === 'points';
 // زميلان في الفريق نفسه؟ (الأسلحة لا تصيب الزملاء)
 const sameTeam = (a, b) => S.cur.teams && a && b && a !== b && a.team >= 0 && a.team === b.team;
@@ -212,7 +215,9 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
   clearRace();
   loadCourse(courseId);
   S.demo = demo;
-  S.cur = demo ? { teams: false, bmode: 'lives' } : (opts || { teams: S.teams, bmode: S.bmode });
+  S.cur = demo ? { teams: false, bmode: 'lives', gspeed: 'normal' } : (opts || { teams: S.teams, bmode: S.bmode, gspeed: S.gspeed });
+  // المعارك أبطأ قليلاً حتى ترى خصمك وتصوّب عليه
+  KART_TUNE.speed = (GSPEED[S.cur.gspeed] || GSPEED.normal) * (courseById(courseId).kind === 'arena' ? 0.85 : 1);
   if (isFlag()) S.cur.teams = true; // اخطف الراية لعبة فرق دائماً
   S.ended = false;
   S.battleT = BATTLE_TIME;
@@ -229,6 +234,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     if (r.bot && owned) S.ais.set(r.id, new Bot(k, botSkill()));
     if (S.ais.has(r.id)) S.ais.get(r.id).isFriend = (o) => sameTeam(k, o);
     if (isMe) { S.me = k; if (k.label) { k.mesh.remove(k.label); k.label = null; } }
+    else if (!demo && courseById(courseId).kind === 'arena') addMarker(k);
   });
   if (isFlag()) setupFlag();
   S.countdown = demo ? 0.01 : 3.9;
@@ -422,6 +428,7 @@ function updateRace(dt) {
   for (const k of S.karts.values()) {
     const d = Math.hypot(k.pos.x - camera.position.x, k.pos.z - camera.position.z);
     if (k.label) k.label.visible = d > 16;
+    if (k.marker) k.marker.visible = k.cloakT <= 0; // عباءة الإخفاء تخفي العلامة أيضاً
     // سيارة بين الكاميرا وسيارتك تُخفى حتى لا تحجب الرؤية
     const behindMe = me && k !== me && ((k.pos.x - me.pos.x) * Math.sin(me.heading) + (k.pos.z - me.pos.z) * Math.cos(me.heading)) < -1;
     k.mesh.visible = !k.out && (k === me || S.demo || d > (behindMe ? 9 : 6)) && !(k.invT > 0 && Math.floor(performance.now() / 90) % 2);
@@ -551,6 +558,26 @@ const lockMark = (() => {
   scene.add(m);
   return m;
 })();
+
+// علامة فوق كل خصم في المعركة: مثلث ملوّن يبقى بنفس الحجم على الشاشة مهما ابتعد
+const markerTex = new Map();
+function addMarker(k) {
+  const col = S.cur.teams && k.team >= 0 ? TEAMS[k.team].css : '#' + new THREE.Color(k.color).getHexString();
+  if (!markerTex.has(col)) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.beginPath(); g.moveTo(8, 10); g.lineTo(56, 10); g.lineTo(32, 54); g.closePath();
+    g.fillStyle = col; g.fill(); g.lineWidth = 6; g.strokeStyle = '#fff'; g.stroke();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    markerTex.set(col, t);
+  }
+  const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTex.get(col), depthTest: false, sizeAttenuation: false, transparent: true }));
+  m.scale.set(0.055, 0.055, 1);
+  m.position.y = 4.6;
+  m.renderOrder = 15;
+  k.mesh.add(m);
+  k.marker = m;
+}
 
 // ---------- حماس المعركة ----------
 const WICON = { missile: '🦅', jar: '🏺', oil: '🛢️', dagger: '🗡️', meteor: '☄️', fake: '🎁', genie: '🧞', locust: '🦗' };
@@ -932,7 +959,8 @@ function chaseCam(k, dt) {
     camera.position.y += (Math.random() - 0.5) * S.camShake;
   }
   camera.lookAt(camLook);
-  const fov = (portrait ? 88 : 72) + (k.boostT > 0 ? 10 : 0) + Math.min(6, Math.max(0, k.speed - 30) * 0.3);
+  // زاوية رؤية أهدأ: إحساس بالسرعة دون مبالغة
+  const fov = (portrait ? 80 : 66) + (k.boostT > 0 ? 6 : 0) + Math.min(4, Math.max(0, k.speed - 28) * 0.2);
   camera.fov += (fov - camera.fov) * (1 - Math.exp(-5 * dt));
   camera.updateProjectionMatrix();
 }
@@ -1274,7 +1302,7 @@ function startSolo() {
   audio.init();
   S.solo = true; S.mode = 'race';
   const humans = [{ id: 'me', name: S.name, char: S.char }];
-  const opts = { teams: S.teams || (courseById(S.courseId).kind === 'arena' && S.bmode === 'flag'), bmode: S.bmode };
+  const opts = { teams: S.teams || (courseById(S.courseId).kind === 'arena' && S.bmode === 'flag'), bmode: S.bmode, gspeed: S.gspeed };
   startRace(assignTeams([...humans, ...botRoster(humans, 5)], opts.teams), false, S.courseId, opts);
 }
 
@@ -1295,7 +1323,7 @@ function renderCoursePicker(el, readonly) {
   // خيارات اللعب: الفرق ونوع المعركة
   const flagMode = cur.kind === 'arena' && S.bmode === 'flag';
   const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
-  let opts = '';
+  let opts = optRow('سرعة اللعبة', [['gspeed', 'slow', '🐢 هادئة', S.gspeed === 'slow'], ['gspeed', 'normal', '🚗 عادية', S.gspeed === 'normal'], ['gspeed', 'fast', '🚀 سريعة', S.gspeed === 'fast']]);
   if (cur.kind === 'arena') opts += optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag']]);
   if (cur.kind === 'arena' && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
   opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
@@ -1303,7 +1331,8 @@ function renderCoursePicker(el, readonly) {
   else if (S.teams) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${cur.kind === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
   el.insertAdjacentHTML('beforeend', opts);
   el.querySelectorAll('.popt').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.k === 'teams') { S.teams = b.dataset.v === '1'; localStorageSet('rimal-teams', S.teams ? '1' : '0'); if (!S.teams && S.bmode === 'flag') { S.bmode = 'lives'; localStorageSet('rimal-bmode', 'lives'); } }
+    if (b.dataset.k === 'gspeed') { S.gspeed = b.dataset.v; localStorageSet('rimal-gspeed', S.gspeed); }
+    else if (b.dataset.k === 'teams') { S.teams = b.dataset.v === '1'; localStorageSet('rimal-teams', S.teams ? '1' : '0'); if (!S.teams && S.bmode === 'flag') { S.bmode = 'lives'; localStorageSet('rimal-bmode', 'lives'); } }
     else { S.bmode = b.dataset.v; localStorageSet('rimal-bmode', S.bmode); }
     renderCoursePicker(el, readonly);
     if (net.isHost) broadcastLobby();
@@ -1498,7 +1527,7 @@ function renderLobby(info = {}) {
 
 function broadcastLobby() {
   if (!net.isHost) return;
-  net.send({ t: 'lobby', players: S.lobby, bots: S.botCount, racing: S.racing, course: S.courseId, teams: S.teams, bmode: S.bmode }, false);
+  net.send({ t: 'lobby', players: S.lobby, bots: S.botCount, racing: S.racing, course: S.courseId, teams: S.teams, bmode: S.bmode, gspeed: S.gspeed }, false);
   if (S.mode === 'lobby') renderLobby();
 }
 
@@ -1506,7 +1535,7 @@ function hostStart() {
   if (!net.isHost) return;
   audio.init();
   const humans = S.lobby.slice(0, MAX_PLAYERS);
-  const opts = { teams: S.teams || (courseById(S.courseId).kind === 'arena' && S.bmode === 'flag'), bmode: S.bmode };
+  const opts = { teams: S.teams || (courseById(S.courseId).kind === 'arena' && S.bmode === 'flag'), bmode: S.bmode, gspeed: S.gspeed };
   const roster = assignTeams([...humans, ...botRoster(humans, Math.min(S.botCount, MAX_PLAYERS - humans.length))], opts.teams);
   S.racing = true;
   net.send({ t: 'start', roster, course: S.courseId, opts }, false);
@@ -1546,6 +1575,7 @@ net.onMessage = (m) => {
       S.lobby = Array.isArray(m.players) ? m.players : [];
       S.botCount = m.bots | 0;
       S.teams = !!m.teams; S.bmode = ['points', 'lives', 'flag'].includes(m.bmode) ? m.bmode : 'points';
+      if (GSPEED[m.gspeed]) S.gspeed = m.gspeed;
       if (m.course && m.course !== S.courseId) { S.courseId = courseById(m.course).id; if (S.mode === 'lobby') startDemo(); }
       if (S.mode === 'race' && !m.racing) { S.mode = 'lobby'; enterLobby(); }
       if (S.mode === 'lobby') renderLobby(m);
@@ -1555,7 +1585,7 @@ net.onMessage = (m) => {
       if (net.isHost || !Array.isArray(m.roster)) return;
       if (!m.roster.find((r) => r.id === net.id)) return; // لست في هذا السباق
       S.courseId = courseById(m.course).id;
-      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && ['points', 'lives', 'flag'].includes(m.opts.bmode) ? m.opts.bmode : 'points' });
+      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && ['points', 'lives', 'flag'].includes(m.opts.bmode) ? m.opts.bmode : 'points', gspeed: m.opts && GSPEED[m.opts.gspeed] ? m.opts.gspeed : 'normal' });
       break;
     case 'left': removeKart(m.id); break;
     case 'flag': {

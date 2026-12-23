@@ -22,6 +22,8 @@ export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32,
 
 // هل الظلال الحقيقية مفعّلة؟ (تُضبط من إعداد الجودة)
 export const KART_GFX = { realShadows: false };
+// معامل سرعة المباراة (سرعة اللعبة × إبطاء إضافي في المعارك)، تضبطه اللعبة عند البدء
+export const KART_TUNE = { speed: 1 };
 export const TEAMS = [
   { name: 'الصقور', color: 0xe63946, css: '#e63946', icon: '🔴' },
   { name: 'الفهود', color: 0x3a86ff, css: '#3a86ff', icon: '🔵' },
@@ -354,8 +356,8 @@ export class Kart {
 
     // صفات المتسابق: السرعة والتسارع والتحكم
     const [stS, stA, stT] = this.st;
-    const acc = ACC * (1 + (stA - 3) * 0.07), turn = 1 + (stT - 3) * 0.06;
-    let max = MAX_SPEED * this.botSpeed * this.slowMul * (1 + (stS - 3) * 0.022);
+    const acc = ACC * KART_TUNE.speed * (1 + (stA - 3) * 0.07), turn = 1 + (stT - 3) * 0.06;
+    let max = MAX_SPEED * KART_TUNE.speed * this.botSpeed * this.slowMul * (1 + (stS - 3) * 0.022);
     if (this.offroad && this.genieT <= 0 && this.carpetT <= 0) max *= 0.62;
     if (this.boostT > 0) max *= 1.38;
     if (this.genieT > 0) max *= 1.22;
