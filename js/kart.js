@@ -18,7 +18,7 @@ export const CHARS = [
 export const MAX_SPEED = 46;
 const ACC = 26, BRAKE = 55, REV = -14;
 
-export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32, CARPET: 64, STORM: 128, FIN: 256, AIR: 512, OUT: 1024, CLOAK: 2048, AMULET: 4096 };
+export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32, CARPET: 64, STORM: 128, FIN: 256, AIR: 512, OUT: 1024, CLOAK: 2048, AMULET: 4096, INV: 8192 };
 
 // هل الظلال الحقيقية مفعّلة؟ (تُضبط من إعداد الجودة)
 export const KART_GFX = { realShadows: false };
@@ -277,6 +277,7 @@ export class Kart {
     this.steerS = 0; this.driftArm = false;
     this.vlat = 0; this.yawRate = 0; this.accelVis = 0; this.revHold = 0;
     this.team = -1; this.slowMul = 1; this.caps = 0;
+    this.invT = 0; this.deaths = 0; this.itemCount = 0;
     this.item = null; this.itemCount = 0; this.rolling = 0;
     this.idx = 0; this.prog = 0; this.lastLat = 0; this.offroad = false;
     this.finished = false; this.finishTime = 0;
@@ -327,6 +328,7 @@ export class Kart {
     if (this.out) f |= F.OUT;
     if (this.cloakT > 0) f |= F.CLOAK;
     if (this.amuletT > 0) f |= F.AMULET;
+    if (this.invT > 0) f |= F.INV;
     return f;
   }
 
@@ -334,7 +336,7 @@ export class Kart {
 
   // يرجع true إذا أصابت الضربة السيارة فعلاً
   hit(kind) {
-    if (this.genieT > 0 || this.cloakT > 0) return false;
+    if (this.genieT > 0 || this.cloakT > 0 || this.invT > 0) return false;
     if (this.shieldT > 0) { this.shieldT = 0; return false; }
     if (this.orbit > 0) { this.orbit--; return false; }
     this.spinT = kind === 'oil' ? 1.0 : 1.4;
@@ -346,7 +348,7 @@ export class Kart {
   update(dt, inp, track, fx) {
     const ev = {};
     // العدادات
-    for (const k of ['boostT', 'shieldT', 'genieT', 'carpetT', 'stormT', 'cloakT', 'amuletT']) if (this[k] > 0) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ['boostT', 'shieldT', 'genieT', 'carpetT', 'stormT', 'cloakT', 'amuletT', 'invT']) if (this[k] > 0) this[k] = Math.max(0, this[k] - dt);
 
     this.offroad = track.surface(this.pos, this.idx).offroad;
 
@@ -534,6 +536,7 @@ export class Kart {
     this.stormT = fl & F.STORM ? 1 : 0;
     this.cloakT = fl & F.CLOAK ? 1 : 0;
     this.amuletT = fl & F.AMULET ? 1 : 0;
+    this.invT = fl & F.INV ? 1 : 0;
     if (fl & F.SPIN) this.spinAng += dt * 14; else this.spinAng = 0;
     if (fx) {
       const f = this.fwd;

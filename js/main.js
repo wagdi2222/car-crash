@@ -20,6 +20,8 @@ import { Net } from './net.js';
 const LAPS = 3;
 const BATTLE_TIME = 180; // مدة المعركة بالثواني
 const CAPS_TO_WIN = 5; // عدد مرات إيصال الراية للفوز
+const POINTS_TO_WIN = 10; // نمط النقاط: أول من يصيب ١٠ مرات يفوز (والفريق ١٥)
+const TEAM_POINTS_TO_WIN = 15;
 const LIVES = 3;
 const hearts = (n) => '❤️'.repeat(Math.max(0, Math.min(LIVES, n | 0)));
 const MAX_PLAYERS = 8;
@@ -83,6 +85,7 @@ function loadCourse(id) {
   }
   track = c.kind === 'arena' ? new Arena(scene, c) : new Track(scene, c);
   boxes = new Boxes(scene, track.boxSpots);
+  boxes.respawn = track.kind === 'arena' ? 2 : 3;
   projs.track = track;
   // الظلال: كل جسم له ارتفاع يُلقي ظلاً، وكل شيء يستقبله
   track.group.traverse((o) => {
@@ -167,7 +170,7 @@ const S = {
   diff: ['easy', 'normal', 'hard'].includes(localStorageGet('rimal-diff')) ? localStorageGet('rimal-diff') : 'normal',
   // خيارات اللعب: فرق، ونوع المعركة (أرواح أو اخطف الراية)
   teams: localStorageGet('rimal-teams') === '1',
-  bmode: localStorageGet('rimal-bmode') === 'flag' ? 'flag' : 'lives',
+  bmode: ['points', 'lives', 'flag'].includes(localStorageGet('rimal-bmode')) ? localStorageGet('rimal-bmode') : 'points',
   cur: { teams: false, bmode: 'lives' }, // خيارات السباق الجاري
   paused: false, resumeT: 0, pauseBy: '',
   racing: false, // هل يجري سباق في الغرفة (للمضيف)
@@ -181,6 +184,7 @@ const S = {
 };
 const myId = () => (S.solo ? 'me' : net.id);
 const isFlag = () => isBattle() && S.cur.bmode === 'flag';
+const isPoints = () => isBattle() && S.cur.bmode === 'points';
 // زميلان في الفريق نفسه؟ (الأسلحة لا تصيب الزملاء)
 const sameTeam = (a, b) => S.cur.teams && a && b && a !== b && a.team >= 0 && a.team === b.team;
 projs.friend = (ownerId, kart) => sameTeam(S.karts.get(ownerId), kart);
@@ -193,6 +197,7 @@ function clearRace() {
   for (const k of S.karts.values()) k.dispose(scene);
   S.karts.clear(); S.ais.clear(); S.me = null;
   for (const id of [...projs.list.keys()]) projs.remove(id, false);
+  lockMark.visible = false;
   if (FLAG) { scene.remove(FLAG.group); disposeGroup(FLAG.group); FLAG = null; }
   if (boxes) boxes.list.forEach((b) => { b.active = true; b.m.visible = true; b.m.scale.setScalar(1); });
 }
@@ -274,6 +279,7 @@ function botRoster(humans, count) {
 }
 
 function ranking() {
+  if (isPoints()) return [...S.karts.values()].sort((a, b) => (b.hits - a.hits) || (a.deaths - b.deaths));
   if (isFlag()) {
     return [...S.karts.values()].sort((a, b) => (FLAG.score[b.team] - FLAG.score[a.team]) || (b.caps - a.caps) || (b.hits - a.hits));
   }
@@ -364,8 +370,8 @@ function updateRace(dt) {
       b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;
       // المارد يطيح بمن يلمسه
       if (sameTeam(a, b)) continue;
-      if (a.genieT > 0 && b.owned && b.genieT <= 0 && b.spinT <= 0 && b.hit('genie')) { onHitLocal(b, a.id); rsend({ t: 'ev', k: 'hit', v: b.id, by: a.id, real: true }); }
-      if (b.genieT > 0 && a.owned && a.genieT <= 0 && a.spinT <= 0 && a.hit('genie')) { onHitLocal(a, b.id); rsend({ t: 'ev', k: 'hit', v: a.id, by: b.id, real: true }); }
+      if (a.genieT > 0 && b.owned && b.genieT <= 0 && b.spinT <= 0 && b.hit('genie')) { onHitLocal(b, a.id, 'genie'); rsend({ t: 'ev', k: 'hit', v: b.id, by: a.id, real: true, w: 'genie' }); }
+      if (b.genieT > 0 && a.owned && a.genieT <= 0 && a.spinT <= 0 && a.hit('genie')) { onHitLocal(a, b.id, 'genie'); rsend({ t: 'ev', k: 'hit', v: a.id, by: b.id, real: true, w: 'genie' }); }
     }
   }
 
@@ -387,8 +393,8 @@ function updateRace(dt) {
     }
     const real = k.hit(p.type);
     projs.remove(p.id, true);
-    rsend({ t: 'ev', k: 'hit', pid: p.id, v: k.id, by: p.owner, real });
-    if (real) onHitLocal(k, p.owner); else if (k === me) audio.play('shield');
+    rsend({ t: 'ev', k: 'hit', pid: p.id, v: k.id, by: p.owner, real, w: p.type });
+    if (real) onHitLocal(k, p.owner, p.type); else if (k === me) audio.play('shield');
     soundAt(p.pos, 'boom');
   }
 
@@ -418,7 +424,7 @@ function updateRace(dt) {
     if (k.label) k.label.visible = d > 16;
     // سيارة بين الكاميرا وسيارتك تُخفى حتى لا تحجب الرؤية
     const behindMe = me && k !== me && ((k.pos.x - me.pos.x) * Math.sin(me.heading) + (k.pos.z - me.pos.z) * Math.cos(me.heading)) < -1;
-    k.mesh.visible = !k.out && (k === me || S.demo || d > (behindMe ? 9 : 6));
+    k.mesh.visible = !k.out && (k === me || S.demo || d > (behindMe ? 9 : 6)) && !(k.invT > 0 && Math.floor(performance.now() / 90) % 2);
     if (!k.mesh.visible) k.shadow.visible = false;
   }
   if (me && me.stormT > 0) fx.storm(camera.position);
@@ -451,8 +457,19 @@ function onMyEvents(ev) {
 }
 
 // إصابة حقيقية لسيارة نملكها. by = من أصابها
-function onHitLocal(k, by) {
+function onHitLocal(k, by, w) {
   if (k === S.me) { audio.play('hit'); S.camShake = 0.5; }
+  if (isBattle()) feedHit(by, k.id, w);
+  if (isPoints()) {
+    // نمط النقاط: من يصيب يكسب نقطة، والمصاب يدور ثم يكمل مع حماية قصيرة
+    const att = S.karts.get(by);
+    if (att && att.owned && att !== k) att.hits++;
+    if (att === S.me && att !== k) onMyScore(k);
+    k.deaths++;
+    k.invT = 2.2;
+    if (k === S.me) showMsg(`أصابك ${att ? att.name : '؟'}!`, 'hit');
+    return;
+  }
   if (isFlag()) {
     // اخطف الراية: لا أرواح، لكن من يُصاب تسقط منه الراية
     if (isAuth() && FLAG && FLAG.carrier === k.id) dropFlag(k);
@@ -464,7 +481,9 @@ function onHitLocal(k, by) {
   if (!isBattle()) { if (k === S.me) showMsg('آخ!', 'hit'); return; }
   const att = S.karts.get(by);
   if (att && att.owned && att !== k) att.hits++;
+  if (att === S.me && att !== k) onMyScore(k);
   k.lives = Math.max(0, k.lives - 1);
+  k.invT = 2.2; // حماية قصيرة حتى لا تُفقد كل الأرواح بصواريخ متتالية
   if (k === S.me && k.lives > 0) showMsg(k.lives === 1 ? 'آخر روح!' : `بقي ${AR(k.lives)} ❤️`, 'hit');
   if (k.lives <= 0) eliminate(k);
 }
@@ -492,7 +511,10 @@ function checkBattleEnd(dt, rank) {
   if (S.ended) return;
   S.battleT -= dt;
   let over = S.battleT <= 0;
-  if (isFlag()) over = over || FLAG.score[0] >= CAPS_TO_WIN || FLAG.score[1] >= CAPS_TO_WIN;
+  if (isPoints()) {
+    if (S.cur.teams) { const sc = teamScores(); over = over || sc[0] >= TEAM_POINTS_TO_WIN || sc[1] >= TEAM_POINTS_TO_WIN; }
+    else over = over || rank.some((k) => k.hits >= POINTS_TO_WIN);
+  } else if (isFlag()) over = over || FLAG.score[0] >= CAPS_TO_WIN || FLAG.score[1] >= CAPS_TO_WIN;
   else if (S.cur.teams) {
     // فرق بالأرواح: تنتهي حين لا يبقى أحد من أحد الفريقين
     const aliveT = [0, 1].map((t) => rank.some((k) => !k.out && k.team === t));
@@ -516,12 +538,55 @@ function checkBattleEnd(dt, rank) {
   S.resultsT = 2.5;
 }
 
+// علامة القفل فوق الهدف: حلقة حمراء بأربعة أطراف
+const lockMark = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.strokeStyle = '#ff3b3b'; g.lineWidth = 9;
+  g.beginPath(); g.arc(64, 64, 40, 0, Math.PI * 2); g.stroke();
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; g.beginPath(); g.moveTo(64 + Math.cos(a) * 26, 64 + Math.sin(a) * 26); g.lineTo(64 + Math.cos(a) * 58, 64 + Math.sin(a) * 58); g.stroke(); }
+  const t = new THREE.CanvasTexture(c);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthTest: false }));
+  m.renderOrder = 20; m.visible = false;
+  scene.add(m);
+  return m;
+})();
+
+// ---------- حماس المعركة ----------
+const WICON = { missile: '🦅', jar: '🏺', oil: '🛢️', dagger: '🗡️', meteor: '☄️', fake: '🎁', genie: '🧞', locust: '🦗' };
+function feedHit(by, vid, w) {
+  const a = S.karts.get(by), v = S.karts.get(vid);
+  if (!v || !a || a === v) return;
+  const el = document.createElement('div');
+  const tc = (k) => (S.cur.teams && k.team >= 0 ? ` style="color:${TEAMS[k.team].css}"` : '');
+  el.className = 'feed-row' + (a === S.me ? ' mine' : v === S.me ? ' hurt' : '');
+  el.innerHTML = `<b${tc(a)}>${esc(a.name)}</b> ${WICON[w] || '💥'} <b${tc(v)}>${esc(v.name)}</b>`;
+  const feed = $('feed');
+  feed.prepend(el);
+  while (feed.children.length > 5) feed.lastChild.remove();
+  setTimeout(() => el.classList.add('gone'), 3500);
+  setTimeout(() => el.remove(), 4000);
+}
+// عندما تصيب أنت أحداً: لحظة بطيئة قصيرة، اهتزاز، ونقطة كبيرة، وسلسلة إصابات متتالية
+let comboN = 0, comboT = 0;
+function onMyScore(victim) {
+  const now = performance.now();
+  comboN = now - comboT < 4000 ? comboN + 1 : 1;
+  comboT = now;
+  const msgs = ['', `+${AR(1)} 🎯 أصبت ${victim.name}!`, 'ضربة مزدوجة! ⚡', 'ثلاثية! 🔥', 'لا يُوقَف! 👑'];
+  showMsg(msgs[Math.min(comboN, 4)], comboN > 1 ? 'go' : 'item');
+  audio.play(comboN > 1 ? 'lap' : 'pickup');
+  S.slowT = 0.18; S.camShake = 0.25;
+  if (navigator.vibrate) try { navigator.vibrate(comboN > 1 ? [40, 30, 60] : 35); } catch (e) { /* غير مدعوم */ }
+}
+
 // نقاط الفريقين حسب نوع اللعب
 const RACE_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 function teamScores() {
   const sc = [0, 0];
   if (isFlag()) return [...FLAG.score];
   const rank = ranking();
+  if (isPoints()) { for (const k of rank) if (k.team >= 0) sc[k.team] += k.hits; return sc; }
   if (isBattle()) {
     for (const k of rank) if (k.team >= 0 && !k.out) sc[k.team] += 100 + k.lives * 10 + k.hits;
     return sc;
@@ -663,7 +728,7 @@ function handleItems(k, ki, rank, dt) {
     fx.pickup(boxes.list[bi].p);
     rsend({ t: 'ev', k: 'box', i: bi });
     if (!k.item && !k.rolling) {
-      k.rolling = 1.1;
+      k.rolling = isBattle() ? 0.6 : 1.1;
       if (k === S.me) audio.play('pickup');
     }
   }
@@ -672,6 +737,7 @@ function handleItems(k, ki, rank, dt) {
     if (k.rolling <= 0) {
       k.rolling = 0;
       k.item = rollItem(rank.indexOf(k), rank.length);
+      k.itemCount = isBattle() ? ({ missile: 3, jar: 2, oil: 2, dagger: 2 }[k.item] || 1) : 1;
       if (k === S.me) audio.play('item');
     }
   }
@@ -690,7 +756,7 @@ function spawnProj(d) {
 
 function useItem(k, back, rank) {
   const it = k.item;
-  k.item = null;
+  if (k.itemCount > 1) k.itemCount--; else { k.item = null; k.itemCount = 0; }
   const f = k.fwd;
   const isMe = k === S.me;
   switch (it) {
@@ -787,7 +853,7 @@ function applySwarm(from, x, z) {
   for (const k of S.karts.values()) {
     if (!k.owned || k.id === from || k.out || sameTeam(k, S.karts.get(from))) continue;
     if (Math.hypot(k.pos.x - x, k.pos.z - z) > 26) continue;
-    if (k.hit('locust')) { onHitLocal(k, from); rsend({ t: 'ev', k: 'hit', v: k.id, by: from, real: true }); }
+    if (k.hit('locust')) { onHitLocal(k, from, 'locust'); rsend({ t: 'ev', k: 'hit', v: k.id, by: from, real: true, w: 'locust' }); }
     else if (k === S.me) audio.play('shield');
   }
 }
@@ -949,7 +1015,7 @@ function updateHUD(rank, dt) {
   if (!me) return;
   const battle = isBattle();
   if (battle) {
-    $('lap').innerHTML = isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(LIVES - Math.max(0, Math.min(LIVES, me.lives)));
+    $('lap').innerHTML = isPoints() ? `🎯 ${AR(me.hits)} / ${AR(POINTS_TO_WIN)}` : isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(LIVES - Math.max(0, Math.min(LIVES, me.lives)));
     $('time').textContent = fmtTime(Math.max(0, S.battleT)).slice(0, -3);
   } else {
     const lap = Math.min(LAPS, Math.max(1, Math.floor(me.prog / track.N) + 1));
@@ -961,15 +1027,16 @@ function updateHUD(rank, dt) {
   // السلاح
   const box = $('item');
   let key = '';
-  if (me.rolling > 0) { rouletteT += dt; key = 'r' + ITEM_KEYS[Math.floor(rouletteT * 14) % ITEM_KEYS.length]; } else if (me.item) key = me.item;
+  if (me.rolling > 0) { rouletteT += dt; key = 'r' + ITEM_KEYS[Math.floor(rouletteT * 14) % ITEM_KEYS.length]; } else if (me.item) key = me.item + (me.itemCount > 1 ? '#' + me.itemCount : '');
   if (key !== itemKey) {
     itemKey = key;
     if (key[0] === 'r') {
       box.innerHTML = `<span class="ico">${ITEMS[key.slice(1)].icon}</span>`;
       box.className = 'item rolling';
     } else if (key) {
-      box.innerHTML = `<span class="ico">${ITEMS[key].icon}</span><span class="nm">${ITEMS[key].name}</span>`;
-      box.className = 'item ready' + (DEFENSE.has(key) ? ' def' : '');
+      const [ik, cnt] = key.split('#');
+      box.innerHTML = `<span class="ico">${ITEMS[ik].icon}</span>${cnt ? `<span class="cnt">×${AR(cnt)}</span>` : ''}<span class="nm">${ITEMS[ik].name}</span>`;
+      box.className = 'item ready' + (DEFENSE.has(ik) ? ' def' : '');
     } else { box.innerHTML = ''; box.className = 'item'; }
   }
   // شحنة الانجراف
@@ -1003,7 +1070,24 @@ function updateHUD(rank, dt) {
   const goal = isFlag() && !me.out ? flagGoal(me) : null;
   if (goal && FLAG.carrier !== null && FLAG.carrier !== me.id && !sameTeam(S.karts.get(FLAG.carrier), me)) pointAt(obj, goal.x, goal.z, '🏃 حامل الراية');
   else if (goal) pointAt(obj, goal.x, goal.z, FLAG.carrier === me.id ? `🏁 قاعدتك ${AR(Math.round(Math.hypot(goal.x - me.pos.x, goal.z - me.pos.z)))}م` : `🚩 الراية ${AR(Math.round(Math.hypot(goal.x - me.pos.x, goal.z - me.pos.z)))}م`);
+  else if (isBattle() && !me.out) {
+    // رادار: سهم نحو أقرب خصم حتى لا تضيع في الساحة الواسعة
+    const foe = nearestKart(S.karts, me.pos, me.id, null, projs.friend);
+    const fd = foe ? Math.hypot(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z) : 0;
+    if (foe && fd > 22) pointAt(obj, foe.pos.x, foe.pos.z, `🎯 ${foe.name} ${AR(Math.round(fd))}م`);
+    else obj.classList.remove('show');
+  }
   else obj.classList.remove('show');
+  obj.classList.toggle('enemy', isBattle() && !isFlag());
+  // علامة القفل: من سيلاحقه صقرك إن أطلقته الآن
+  const lockT = me.item === 'missile' && !me.rolling ? nearestKart(S.karts, me.pos, me.id, null, projs.friend) : null;
+  lockMark.visible = !!lockT;
+  if (lockT) {
+    lockMark.position.set(lockT.pos.x, lockT.y + 5.2, lockT.pos.z);
+    lockMark.quaternion.copy(camera.quaternion);
+    const pulse = 1 + Math.sin(performance.now() / 120) * 0.12;
+    lockMark.scale.setScalar(pulse);
+  }
   let threat = null, td = Infinity;
   for (const p of projs.list.values()) {
     if ((p.type !== 'missile' && p.type !== 'meteor') || p.target !== me.id) continue;
@@ -1026,7 +1110,7 @@ function updateHUD(rank, dt) {
   standT -= dt;
   if (standT <= 0) {
     standT = 0.3;
-    $('standings').innerHTML = rank.map((k, i) => `<li class="${k === me ? 'me' : ''}"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${AR(i + 1)}. ${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon : ''}${esc(k.name)}${isFlag() ? (FLAG && FLAG.carrier === k.id ? ' 🚩' : '') : battle ? ' ' + (k.out ? '💀' : hearts(k.lives)) : k.finished ? ' 🏁' : ''}</li>`).join('');
+    $('standings').innerHTML = rank.map((k, i) => `<li class="${k === me ? 'me' : ''}"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${AR(i + 1)}. ${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon : ''}${esc(k.name)}${isPoints() ? ' 🎯' + AR(k.hits) : isFlag() ? (FLAG && FLAG.carrier === k.id ? ' 🚩' : '') : battle ? ' ' + (k.out ? '💀' : hearts(k.lives)) : k.finished ? ' 🏁' : ''}</li>`).join('');
   }
   drawMinimap();
   // النتائج
@@ -1061,7 +1145,7 @@ function renderResults(rank) {
   $('res-list').innerHTML = rank.map((k, i) => `<tr class="${k === S.me ? 'me' : ''}">
     <td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : AR(i + 1)}</td>
     <td><span class="nm"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon + ' ' : ''}${esc(k.name)}${k.bot ? ' <small>(آلي)</small>' : ''}</span></td>
-    <td>${isFlag() ? `<span dir="rtl">🚩 ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isBattle() ? `<span dir="rtl">${k.out ? '💀 خرج' : hearts(k.lives)} · 🎯 ${AR(k.hits)}</span>` : k.finished ? fmtTime(k.finishTime) : '<small>في السباق…</small>'}</td></tr>`).join('');
+    <td>${isPoints() ? `<span dir="rtl">🎯 ${AR(k.hits)} · 💥 ${AR(k.deaths)}</span>` : isFlag() ? `<span dir="rtl">🚩 ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isBattle() ? `<span dir="rtl">${k.out ? '💀 خرج' : hearts(k.lives)} · 🎯 ${AR(k.hits)}</span>` : k.finished ? fmtTime(k.finishTime) : '<small>في السباق…</small>'}</td></tr>`).join('');
 }
 
 function showScreen(id) {
@@ -1210,9 +1294,10 @@ function renderCoursePicker(el, readonly) {
     </button>`).join('') + `</div>` + (pickTab === 'arena' && !readonly && S.bmode !== 'flag' ? `<p class="phint">في المعركة لكل متسابق ${AR(LIVES)} أرواح ❤️. كل إصابة تُفقده روحاً، وآخر من يبقى يفوز.</p>` : '');
   // خيارات اللعب: الفرق ونوع المعركة
   const flagMode = cur.kind === 'arena' && S.bmode === 'flag';
-  const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
+  const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
   let opts = '';
-  if (cur.kind === 'arena') opts += optRow('نوع المعركة', [['bmode', 'lives', '❤️ الأرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 اخطف الراية', S.bmode === 'flag']]);
+  if (cur.kind === 'arena') opts += optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag']]);
+  if (cur.kind === 'arena' && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
   opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
   if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
   else if (S.teams) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${cur.kind === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
@@ -1460,7 +1545,7 @@ net.onMessage = (m) => {
       if (net.isHost) return;
       S.lobby = Array.isArray(m.players) ? m.players : [];
       S.botCount = m.bots | 0;
-      S.teams = !!m.teams; S.bmode = m.bmode === 'flag' ? 'flag' : 'lives';
+      S.teams = !!m.teams; S.bmode = ['points', 'lives', 'flag'].includes(m.bmode) ? m.bmode : 'points';
       if (m.course && m.course !== S.courseId) { S.courseId = courseById(m.course).id; if (S.mode === 'lobby') startDemo(); }
       if (S.mode === 'race' && !m.racing) { S.mode = 'lobby'; enterLobby(); }
       if (S.mode === 'lobby') renderLobby(m);
@@ -1470,7 +1555,7 @@ net.onMessage = (m) => {
       if (net.isHost || !Array.isArray(m.roster)) return;
       if (!m.roster.find((r) => r.id === net.id)) return; // لست في هذا السباق
       S.courseId = courseById(m.course).id;
-      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && m.opts.bmode === 'flag' ? 'flag' : 'lives' });
+      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && ['points', 'lives', 'flag'].includes(m.opts.bmode) ? m.opts.bmode : 'points' });
       break;
     case 'left': removeKart(m.id); break;
     case 'flag': {
@@ -1506,6 +1591,8 @@ net.onMessage = (m) => {
         // من أصاب خصماً يُحسب له (إن كان من سياراتنا)
         const att = S.karts.get(m.by);
         if (m.real && isBattle() && att && att.owned && m.v !== m.by) att.hits++;
+        if (m.real && isBattle()) feedHit(m.by, m.v, m.w);
+        if (m.real && isBattle() && att === S.me && m.v !== m.by) onMyScore(S.karts.get(m.v) || { name: '' });
         // المضيف يُسقط الراية من حاملها المصاب
         if (m.real && isFlag() && isAuth() && FLAG && FLAG.carrier === m.v) dropFlag(S.karts.get(m.v));
       }
@@ -1533,7 +1620,9 @@ function frame(now) {
   const raw = Math.min(0.1, (now - last) / 1000);
   last = now;
   const steps = raw > 1 / 28 ? 2 : 1;
-  for (let i = 0; i < steps; i++) updateRace(raw / steps);
+  let scale = 1;
+  if (S.slowT > 0) { S.slowT -= raw; if (S.solo) scale = 0.3; }
+  for (let i = 0; i < steps; i++) updateRace(raw * scale / steps);
   const dt = raw;
   if (!S.paused) { boxes.update(dt); fx.update(dt); }
   if (QUALITY[S.quality].bloom) composer.render(); else renderer.render(scene, camera);

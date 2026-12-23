@@ -90,7 +90,7 @@ export class Boxes {
   take(i) {
     const b = this.list[i];
     if (!b || !b.active) return false;
-    b.active = false; b.m.visible = false; b.t = 3;
+    b.active = false; b.m.visible = false; b.t = this.respawn || 3;
     return true;
   }
   check(pos) {
@@ -158,7 +158,7 @@ function projMesh(type) {
 export function nearestKart(karts, pos, ownerId, back, friend) {
   let best = null, bd = Infinity;
   for (const o of karts.values()) {
-    if (o.id === ownerId || o.out || o.cloakT > 0) continue;
+    if (o.id === ownerId || o.out || o.cloakT > 0 || o.invT > 0) continue;
     if (friend && friend(ownerId, o)) continue;
     const dx = o.pos.x - pos.x, dz = o.pos.z - pos.z;
     if (back && dx * back.x + dz * back.z <= 0) continue;

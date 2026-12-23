@@ -87,7 +87,8 @@ export class Bot {
     let foe = null, fd = Infinity;
     for (const o of karts.values()) {
       if (o === k || o.out || (this.isFriend && this.isFriend(o))) continue;
-      const d = Math.hypot(o.pos.x - k.pos.x, o.pos.z - k.pos.z);
+      // من هو في حماية ما بعد الإصابة أقل أولوية
+      const d = Math.hypot(o.pos.x - k.pos.x, o.pos.z - k.pos.z) + (o.invT > 0 ? 80 : 0);
       if (d < fd) { fd = d; foe = o; }
     }
     let tx, tz;
@@ -145,14 +146,14 @@ export class Bot {
       const ang = Math.atan2(foe.pos.x - k.pos.x, foe.pos.z - k.pos.z) - k.heading;
       const aim = Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang)));
       const it = k.item;
-      if (it === 'missile') fire = fd < 90; // الصقر يلاحق أقرب مركبة بنفسه
-      else if (it === 'jar' || it === 'dagger') fire = fd < 42 && aim < 0.3;
-      else if (it === 'oil' || it === 'fake') { fire = fd < 25 && aim > 2.4; back = true; }
-      else if (it === 'locust') fire = fd < 20;
+      if (it === 'missile') fire = fd < 120 && foe.invT <= 0; // الصقر يلاحق أقرب مركبة بنفسه
+      else if (it === 'jar' || it === 'dagger') fire = fd < 60 && aim < 0.45;
+      else if (it === 'oil' || it === 'fake') { fire = fd < 30 && aim > 2.2; back = true; }
+      else if (it === 'locust') fire = fd < 24;
       else if (it === 'shield' || it === 'amulet' || it === 'orbit' || it === 'cloak') fire = this.itemDelay < -1;
       else fire = this.itemDelay < 0;
       if (this.itemDelay < -8) fire = true;
-      if (fire) this.itemDelay = 1 + Math.random() * 2;
+      if (fire) this.itemDelay = 0.6 + Math.random() * 1.2;
     }
     return { up: !down, down, steer, drift: false, driftPressed: false, fire, back };
   }
