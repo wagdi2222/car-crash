@@ -157,10 +157,16 @@ export class Track {
       const r = this.rights[n.i];
       const over = n.lat - Math.sign(n.lat) * LIMIT;
       k.pos.x -= r.x * over; k.pos.z -= r.z * over;
-      const t = this.tangents[n.i];
-      const ta = Math.atan2(t.x, t.z);
-      let d = ta - k.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
-      if (Math.abs(d) < Math.PI / 2) k.heading += d * 0.12; else k.heading += (d - Math.sign(d) * Math.PI) * 0.12;
+      // نعدّل الاتجاه فقط إن كانت السيارة متجهة نحو الجدار، وبقدر ما هي متجهة إليه
+      const sg = Math.sign(n.lat);
+      const into = (Math.sin(k.heading) * r.x + Math.cos(k.heading) * r.z) * sg;
+      if (into > 0) {
+        const t = this.tangents[n.i];
+        const ta = Math.atan2(t.x, t.z);
+        let d = ta - k.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
+        if (Math.abs(d) > Math.PI / 2) d -= Math.sign(d) * Math.PI;
+        k.heading += d * Math.min(1, 0.1 + into * 0.5);
+      }
       wall = true;
     }
     return { i: n.i, wall };

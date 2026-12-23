@@ -69,6 +69,7 @@ export class Arena {
       k.heading += Math.max(-0.25, Math.min(0.25, dh));
       k.speed = Math.sign(sp) * tlen * 0.92;
     }
+    k.vlat = (k.vlat || 0) * 0.2;
     k.drifting = false;
   }
 

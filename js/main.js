@@ -162,6 +162,9 @@ const S = {
   quality: QUALITY[localStorageGet('rimal-quality')] ? localStorageGet('rimal-quality') : (input.isTouch ? 'medium' : 'high'),
   battleT: 0, ended: false,
   battleGas: localStorageGet('rimal-bgas') === 'auto' ? 'auto' : 'manual',
+  // مساعدة التوجيه في السباق: مفعّلة افتراضياً على الجوال
+  assist: localStorageGet('rimal-assist') ? localStorageGet('rimal-assist') === '1' : input.isTouch,
+  diff: ['easy', 'normal', 'hard'].includes(localStorageGet('rimal-diff')) ? localStorageGet('rimal-diff') : 'normal',
   // خيارات اللعب: فرق، ونوع المعركة (أرواح أو اخطف الراية)
   teams: localStorageGet('rimal-teams') === '1',
   bmode: localStorageGet('rimal-bmode') === 'flag' ? 'flag' : 'lives',
@@ -218,7 +221,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     if (S.cur.teams) k.setTeam(r.team >= 0 ? r.team : slot % 2);
     if (!owned) k.target = { x: k.pos.x, y: 0, z: k.pos.z, h: k.heading, sp: 0 };
     S.karts.set(r.id, k);
-    if (r.bot && owned) S.ais.set(r.id, new Bot(k, 0.9 + Math.random() * 0.08));
+    if (r.bot && owned) S.ais.set(r.id, new Bot(k, botSkill()));
     if (S.ais.has(r.id)) S.ais.get(r.id).isFriend = (o) => sameTeam(k, o);
     if (isMe) { S.me = k; if (k.label) { k.mesh.remove(k.label); k.label = null; } }
   });
@@ -336,7 +339,7 @@ function updateRace(dt) {
           ai.chase = c && !sameTeam(c, k) && c !== k ? c : null;
         }
         ki = S.started ? ai.think(dt, track, S.karts, leaderProg, boxes) : NOINPUT;
-      } else ki = inp;
+      } else ki = S.assist && S.started && !isBattle() ? assistSteer(k, inp) : inp;
       const ev = k.update(dt, ki, track, fx);
       if (k === me) onMyEvents(ev);
       handleItems(k, ki, rank, dt);
@@ -420,6 +423,23 @@ function updateRace(dt) {
   }
   if (me && me.stormT > 0) fx.storm(camera.position);
   followSun(camLook);
+}
+
+// مساعدة التوجيه: تبقي السيارة على الطريق وتلتف معها في المنعطفات حين لا يلمس اللاعب المقود،
+// وتصحح قليلاً حين يوجّه بنفسه. لا تتدخل أثناء الانجراف أو إذا كانت السيارة معاكسة للاتجاه
+function assistSteer(k, inp) {
+  if (k.drifting || k.spinT > 0 || k.speed < 4) return inp;
+  const n = track.nearest(k.pos, k.idx);
+  const look = 8 + Math.floor(Math.max(0, k.speed) / 6);
+  const i = (n.i + look) % track.N;
+  const p = track.points[i], r = track.rights[i];
+  const lane = Math.max(-7, Math.min(7, n.lat * 0.8));
+  let e = Math.atan2(p.x + r.x * lane - k.pos.x, p.z + r.z * lane - k.pos.z) - k.heading;
+  e = Math.atan2(Math.sin(e), Math.cos(e));
+  if (Math.abs(e) > 1.3) return inp;
+  const a = Math.max(-0.85, Math.min(0.85, e * 2.2));
+  const steer = Math.abs(inp.steer) < 0.15 ? a : Math.max(-1, Math.min(1, inp.steer + a * 0.3));
+  return { ...inp, steer };
 }
 
 function onMyEvents(ev) {
@@ -808,6 +828,7 @@ function chaseCam(k, dt) {
     const r = 13 - (13 - dist) * e;
     camera.position.set(k.pos.x - Math.sin(ang) * r, 7 - (7 - high) * e, k.pos.z - Math.cos(ang) * r);
     camLook.copy(k.pos).setY(1.4);
+    S.camYaw = k.heading;
     camera.lookAt(camLook);
     camera.fov = 60 + 12 * e; camera.updateProjectionMatrix();
     return;
@@ -821,9 +842,24 @@ function chaseCam(k, dt) {
     camera.lookAt(camLook);
     return;
   }
-  const want = k.pos.clone().addScaledVector(f, -dist).setY(high + k.y * 0.5);
-  camera.position.lerp(want, 1 - Math.exp(-7 * dt));
-  camLook.copy(k.pos).addScaledVector(f, 5).setY(1.6 + k.y * 0.5);
+  // الكاميرا تتبع اتجاهاً ناعماً: مزيج من اتجاه السيارة واتجاه حركتها الفعلي (يظهر الانزلاق)، بتأخير بسيط
+  const rt = k.right;
+  const vx = f.x * k.speed + rt.x * (k.vlat || 0);
+  const vz = f.z * k.speed + rt.z * (k.vlat || 0);
+  let targetYaw = k.heading;
+  if (k.speed > 6) {
+    let dv = Math.atan2(vx, vz) - k.heading; dv = Math.atan2(Math.sin(dv), Math.cos(dv));
+    targetYaw += dv * 0.35;
+  }
+  if (S.camYaw === undefined) S.camYaw = targetYaw;
+  let dy = targetYaw - S.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  S.camYaw += dy * (1 - Math.exp(-6.5 * dt));
+  const cx = Math.sin(S.camYaw), cz = Math.cos(S.camYaw);
+  // تبتعد الكاميرا قليلاً مع السرعة فيزيد الإحساس بها
+  const dd = dist + Math.min(2.5, Math.max(0, k.speed) * 0.035);
+  const want = new THREE.Vector3(k.pos.x - cx * dd, high + k.y * 0.5, k.pos.z - cz * dd);
+  camera.position.lerp(want, 1 - Math.exp(-12 * dt));
+  camLook.set(k.pos.x + cx * 6, 1.6 + k.y * 0.5, k.pos.z + cz * 6);
   if (S.camShake > 0) {
     S.camShake -= dt;
     camera.position.x += (Math.random() - 0.5) * S.camShake;
@@ -1126,6 +1162,8 @@ function initMenu() {
     }
   });
   buildGasPicker();
+  buildAssistPicker();
+  buildDiffPicker();
   $('res-menu').onclick = leaveToMenu;
   $('res-again').onclick = () => {
     if (S.solo) startSolo();
@@ -1243,6 +1281,23 @@ function updateSoundLabels() {
   $('pause-sound').textContent = audio.muted ? 'الصوت: مطفأ 🔇' : 'الصوت: يعمل 🔊';
 }
 
+// صعوبة المنافسين الآليين: تحدد سرعتهم (في اللعب الجماعي يُطبَّق إعداد المضيف)
+const DIFF = { easy: [0.86, 0.05], normal: [0.93, 0.06], hard: [1.0, 0.05] };
+function botSkill() { const [b, r] = DIFF[S.diff] || DIFF.normal; return b + Math.random() * r; }
+function buildDiffPicker() {
+  document.querySelectorAll('#diff .ctl-opt').forEach((b) => {
+    b.classList.toggle('sel', b.dataset.d === S.diff);
+    b.onclick = () => { S.diff = b.dataset.d; localStorageSet('rimal-diff', S.diff); buildDiffPicker(); };
+  });
+}
+
+function buildAssistPicker() {
+  document.querySelectorAll('#assist .ctl-opt').forEach((b) => {
+    b.classList.toggle('sel', (b.dataset.a === '1') === S.assist);
+    b.onclick = () => { S.assist = b.dataset.a === '1'; localStorageSet('rimal-assist', S.assist ? '1' : '0'); buildAssistPicker(); };
+  });
+}
+
 function buildGasPicker() {
   document.querySelectorAll('#bgas .ctl-opt').forEach((b) => {
     b.classList.toggle('sel', b.dataset.g === S.battleGas);
@@ -1250,6 +1305,8 @@ function buildGasPicker() {
       S.battleGas = b.dataset.g;
       localStorageSet('rimal-bgas', S.battleGas);
       buildGasPicker();
+  buildAssistPicker();
+  buildDiffPicker();
       if (S.mode === 'race' && !S.demo) input.setAutoGas(!(isBattle() && S.battleGas === 'manual'));
     };
   });

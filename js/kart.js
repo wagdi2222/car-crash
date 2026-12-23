@@ -275,6 +275,7 @@ export class Kart {
     this.boostT = 0; this.spinT = 0; this.spinAng = 0; this.shieldT = 0; this.genieT = 0; this.carpetT = 0; this.stormT = 0;
     this.cloakT = 0; this.amuletT = 0; this.orbit = 0; this.cloakVis = 1;
     this.steerS = 0; this.driftArm = false;
+    this.vlat = 0; this.yawRate = 0; this.accelVis = 0; this.revHold = 0;
     this.team = -1; this.slowMul = 1; this.caps = 0;
     this.item = null; this.itemCount = 0; this.rolling = 0;
     this.idx = 0; this.prog = 0; this.lastLat = 0; this.offroad = false;
@@ -308,7 +309,7 @@ export class Kart {
     this.heading = s.h;
     this.idx = s.i;
     this.prog = track.kind === 'race' ? s.i - track.N : 0;
-    this.speed = 0;
+    this.speed = 0; this.vlat = 0; this.yawRate = 0;
     this.syncMesh(0);
   }
 
@@ -359,40 +360,63 @@ export class Kart {
     if (this.stormT > 0) max *= 0.72;
 
     const grounded = this.y <= 0.001;
+    // توجيه ناعم: يصل المقود لأقصاه خلال ~٠٫١٥ ثانية بدل القفز فوراً (أزرار ولوحة مفاتيح)
+    const st = this.spinT > 0 ? 0 : inp.steer;
+    const rate = (Math.abs(st) < Math.abs(this.steerS) || Math.sign(st) !== Math.sign(this.steerS) ? 11 : 7) * dt;
+    this.steerS += Math.max(-rate, Math.min(rate, st - this.steerS));
+    const steer = this.steerS;
+    // تشبّث الإطارات: قوي على الطريق، أضعف على الرمل، ضعيف في الانجراف
+    let grip = this.offroad && this.carpetT <= 0 ? 7 : 16;
+    const prevSpeed = this.speed;
+
     if (this.spinT > 0) {
       this.spinT -= dt;
       this.spinAng += dt * 14;
       this.speed *= Math.pow(0.2, dt);
+      grip = 3;
+      this.yawRate = 0;
       if (this.spinT <= 0) this.spinAng = 0;
     } else {
-      // التسارع والكبح
+      // المحرك: تسارع قوي من التوقف يخفّ قرب السرعة القصوى (مثل محرك حقيقي)
       if (this.boostT > 0 && this.speed < max) this.speed = Math.min(max, this.speed + 90 * dt);
       if (inp.up) {
-        if (this.speed < max) this.speed = Math.min(max, this.speed + acc * dt * (this.speed < 0 ? 2 : 1));
+        // كسور صغيرة جداً تحت الصفر تُعامل كتوقف تام، وإلا ظلت السيارة «تفرمل» ولا تتحرك
+        if (this.speed < -0.1) this.speed = Math.min(0, this.speed + BRAKE * dt);
+        else if (this.speed < max) {
+          if (this.speed < 0) this.speed = 0;
+          const k = Math.max(0.18, 1 - Math.pow(this.speed / max, 1.6));
+          this.speed = Math.min(max, this.speed + acc * 1.45 * k * dt);
+        }
+        this.revHold = 0;
       } else if (inp.down) {
-        if (this.speed > 0) this.speed = Math.max(0, this.speed - BRAKE * dt);
-        else this.speed = Math.max(REV, this.speed - ACC * 0.6 * dt);
+        // الفرامل أولاً، ثم الرجوع للخلف فقط بعد التوقف وإبقاء الزر مضغوطاً
+        if (this.speed > 0.5) { this.speed = Math.max(0, this.speed - BRAKE * dt); this.revHold = 0; }
+        else {
+          this.revHold = (this.revHold || 0) + dt;
+          if (this.revHold > 0.25) this.speed = Math.max(REV, this.speed - acc * 0.7 * dt);
+        }
       } else {
-        const c = 14 * dt;
-        this.speed = Math.abs(this.speed) < c ? 0 : this.speed - Math.sign(this.speed) * c;
+        // بدون بنزين: احتكاك الإطارات ومقاومة الهواء
+        const drag = (6 + 0.006 * this.speed * this.speed) * dt;
+        this.speed = Math.abs(this.speed) < drag ? 0 : this.speed - Math.sign(this.speed) * drag;
       }
       if (this.speed > max) this.speed = Math.max(max, this.speed - (this.speed - max) * 2.5 * dt);
 
-      // توجيه ناعم: يصل المقود لأقصاه خلال ~٠٫١٥ ثانية بدل القفز فوراً (أزرار ولوحة مفاتيح)
-      const st = inp.steer;
-      const rate = (Math.abs(st) < Math.abs(this.steerS) || Math.sign(st) !== Math.sign(this.steerS) ? 11 : 7) * dt;
-      this.steerS += Math.max(-rate, Math.min(rate, st - this.steerS));
-      const steer = this.steerS;
       // القفزة والانجراف: اضغط الانجراف ثم وجّه في أي لحظة وأنت ممسك به
       if (inp.driftPressed && grounded && this.speed > 5) { this.vy = 5.5; ev.hop = true; this.driftArm = true; }
       if (!inp.drift) this.driftArm = false;
       if (!this.drifting && this.driftArm && inp.drift && Math.abs(st) > 0.3 && this.speed > 16) {
         this.drifting = true; this.driftDir = Math.sign(st); this.driftT = 0; this.driftLvl = 0; this.driftArm = false;
       }
-      const sf = Math.min(1, Math.abs(this.speed) / 9) * Math.sign(this.speed || 1);
+
+      // سرعة الالتفاف المطلوبة: تقل عند التوقف (لا تلتف السيارة وهي واقفة) وقليلاً عند السرعة القصوى
+      const v = Math.abs(this.speed);
+      const lowF = Math.min(1, v / 7);
+      let yawT;
       if (this.drifting) {
         const into = st * this.driftDir; // -1..1
-        this.heading += this.driftDir * (1.35 + 0.8 * into) * turn * sf * dt;
+        yawT = this.driftDir * (1.4 + 0.85 * into) * turn;
+        grip = this.offroad ? 4 : 6;
         this.driftT += dt * (1 + Math.max(0, into) * 0.5) * (this.offroad ? 0.5 : 1);
         const lvl = this.driftT > 2.6 ? 3 : this.driftT > 1.6 ? 2 : this.driftT > 0.7 ? 1 : 0;
         if (lvl > this.driftLvl) { this.driftLvl = lvl; ev.driftLvl = lvl; }
@@ -401,15 +425,36 @@ export class Kart {
           this.drifting = false; this.driftT = 0; this.driftLvl = 0;
         }
       } else {
-        const hiSpeed = 1 - 0.22 * Math.min(1, Math.abs(this.speed) / MAX_SPEED);
-        this.heading += steer * 2.35 * turn * hiSpeed * sf * dt;
+        const hiF = 1 - 0.25 * Math.min(1, v / MAX_SPEED);
+        yawT = steer * 2.55 * turn * hiF;
       }
+      yawT *= lowF * Math.sign(this.speed || 1);
+      if (!grounded) yawT *= 0.45; // تحكم محدود في الهواء
+      // للمقود وزن: الالتفاف يبدأ ويتوقف بسلاسة
+      this.yawRate += (yawT - this.yawRate) * (1 - Math.exp(-14 * dt));
+      if (Math.abs(this.yawRate) < 1e-4) this.yawRate = 0;
+      // عند الالتفاف تبقى حركة السيارة في اتجاهها القديم لحظة، فيظهر انزلاق جانبي طبيعي
+      const d = this.yawRate * dt;
+      const c = Math.cos(d), sn = Math.sin(d), s0 = this.speed, l0 = this.vlat;
+      this.speed = s0 * c - l0 * sn;
+      this.vlat = s0 * sn + l0 * c;
+      this.heading += d;
     }
 
+    // الإطارات تلغي الانزلاق الجانبي تدريجياً، ويتحول جزء منه إلى سرعة للأمام
+    if (grounded) {
+      const lNew = this.vlat * Math.exp(-grip * dt);
+      const lost = Math.abs(this.vlat) - Math.abs(lNew);
+      // في الانجراف يتحول معظم الانزلاق إلى سرعة للأمام، فيحافظ السائق الماهر على سرعته
+      if (this.speed > 0 && this.spinT <= 0) this.speed = Math.min(Math.max(this.speed, max), this.speed + lost * (this.drifting ? 0.85 : 0.5));
+      this.vlat = Math.abs(lNew) < 1e-3 ? 0 : lNew;
+    }
+    this.accelVis += ((this.speed - prevSpeed) / Math.max(dt, 1e-3) - this.accelVis) * Math.min(1, dt * 6);
+
     // الحركة
-    const f = this.fwd;
+    const f = this.fwd, r = this.right;
     this.pos.addScaledVector(f, this.speed * dt);
-    if (this.drifting) this.pos.addScaledVector(this.right, this.driftDir * this.speed * 0.12 * dt);
+    this.pos.addScaledVector(r, this.vlat * dt);
     this.vy -= 22 * dt;
     this.y = Math.max(0, this.y + this.vy * dt);
     if (this.y <= 0) this.vy = 0;
@@ -436,7 +481,8 @@ export class Kart {
 
     // حدود الحلبة والعوائق
     const b = track.bound(this);
-    if (b.wall) { this.speed *= Math.pow(0.35, dt); ev.wall = true; }
+    // على الجدار: تنزلق بمحاذاته وتفقد قليلاً من السرعة بدل التوقف
+    if (b.wall) { this.speed *= Math.pow(0.7, dt); this.vlat *= 0.3; ev.wall = true; }
 
     // التقدّم في السباق
     if (track.kind === 'race') {
@@ -502,9 +548,13 @@ export class Kart {
   syncMesh(dt, steer = 0) {
     const lift = this.carpetT > 0 ? 0.8 + Math.sin(performance.now() / 150) * 0.15 : 0;
     this.mesh.position.set(this.pos.x, this.y + lift, this.pos.z);
-    this.mesh.rotation.y = this.heading + (this.drifting ? this.driftDir * 0.45 : 0) + this.spinAng;
-    this.body.rotation.z = -steer * 0.06 * Math.min(1, Math.abs(this.speed) / 20) + (this.drifting ? -this.driftDir * 0.06 : 0);
-    this.body.rotation.x = this.spinT > 0 && this.y > 0 ? -this.y * 0.25 : 0;
+    this.mesh.rotation.y = this.heading + (this.drifting ? this.driftDir * 0.3 : 0) + this.spinAng;
+    // ميلان الجسم: للخارج في المنعطف، وللأمام عند الفرملة وللخلف عند التسارع
+    // يمين السيارة هو المحور x السالب: الدوران الموجب حول z يُنزل الجانب الأيمن (الخارجي في المنعطف الأيسر)
+    const roll = Math.max(-0.13, Math.min(0.13, (this.yawRate || 0) * this.speed * 0.0026)) + (this.drifting ? this.driftDir * 0.05 : 0);
+    const pitch = Math.max(-0.07, Math.min(0.07, -(this.accelVis || 0) * 0.0022));
+    this.body.rotation.z += (roll - this.body.rotation.z) * Math.min(1, dt * 10 || 1);
+    this.body.rotation.x = this.spinT > 0 && this.y > 0 ? -this.y * 0.25 : this.body.rotation.x + (pitch - this.body.rotation.x) * Math.min(1, dt * 8 || 1);
     this.wheelRot += this.speed * dt / 0.55;
     this.wheels.forEach((w, i) => {
       w.children[0].rotation.x = this.wheelRot;

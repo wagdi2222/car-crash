@@ -185,7 +185,11 @@ export class Input {
     const right = k.has('ArrowRight') || k.has('KeyD') || t.right;
     let steer = (left ? 1 : 0) - (right ? 1 : 0);
     if (this.isTouch && steer === 0) {
-      if (this.mode === 'stick' || this.mode === 'gesture') steer = this.analog;
+      if (this.mode === 'stick' || this.mode === 'gesture') {
+        // منحنى استجابة: دقة أكبر قرب المنتصف، وتوجيه كامل عند الطرف
+        const a = Math.abs(this.analog) < 0.06 ? 0 : (Math.abs(this.analog) - 0.06) / 0.94;
+        steer = Math.sign(this.analog) * Math.pow(a, 1.35);
+      }
       else if (this.mode === 'tilt') {
         const v = this.tilt;
         steer = Math.abs(v) < 3 ? 0 : clamp(-(v - Math.sign(v) * 3) / 22, -1, 1);

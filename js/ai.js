@@ -28,8 +28,17 @@ export class Bot {
     const t1 = track.tangents[k.idx], t2 = track.tangents[(k.idx + 25) % track.N];
     const bend = Math.atan2(t1.x * t2.z - t1.z * t2.x, t1.x * t2.x + t1.z * t2.z); // سالب = يسار؟
     let drift = false;
-    if (Math.abs(bend) > 0.55 && k.speed > 26) drift = true;
-    if (k.drifting && Math.abs(bend) < 0.2 && k.driftLvl >= 1) drift = false;
+    // انجراف فقط في المنعطفات الحادة، وفي اتجاه المنعطف نفسه
+    const lat = track.nearest(k.pos, k.idx).lat;
+    if (Math.abs(bend) > 0.75 && k.speed > 28 && Math.sign(steer) === Math.sign(bend) && Math.abs(lat) < 7) drift = true;
+    if (k.drifting) {
+      drift = true;
+      // أفلت الانجراف إذا التفّ الكارت أكثر من اللازم (الهدف صار في الجهة المعاكسة)،
+      // أو اقترب من حافة الطريق الخارجية، أو انتهى المنعطف بعد شحن التوربو
+      const overRot = d * k.driftDir < -0.2;
+      const outward = Math.sign(lat) === -k.driftDir && Math.abs(lat) > 7;
+      if (overRot || outward || (Math.abs(bend) < 0.25 && k.driftLvl >= 1)) drift = false;
+    }
     const driftPressed = drift && !this.prevDrift;
     this.prevDrift = drift;
 
@@ -66,7 +75,10 @@ export class Bot {
         if (fire) this.itemDelay = 1 + Math.random() * 3;
       }
     }
-    return { up: true, down: false, steer, drift, driftPressed, fire, back };
+    // تخفيف البنزين قبل المنعطفات الحادة (إلا أثناء الانجراف أو التوربو)
+    const cornerSpeed = Math.max(34, 52 - Math.abs(bend) * 12);
+    const up = !(Math.abs(bend) > 0.9 && k.speed > cornerSpeed && !k.drifting && k.boostT <= 0);
+    return { up, down: false, steer, drift, driftPressed, fire, back };
   }
 
   // المعركة: اجمع سلاحاً، طارد أقرب خصم، وتجنّب الجدران والعوائق
