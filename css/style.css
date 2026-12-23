@@ -287,3 +287,8 @@ body.touchmode .drift { bottom: 150px; }
 .objective.enemy { color: #ff7a3c; }
 .pbtns.three { grid-template-columns: 1fr 1fr 1fr; }
 @media (orientation: portrait) and (max-width: 600px) { .feed { top: 190px; } .feed-row { font-size: 12px; } }
+
+.popts-box { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid rgba(242, 193, 78, .3); }
+.popts-box .popts:first-child { margin-top: 0; }
+/* زر البدء ثابت أسفل شاشة اختيار الحلبة */
+#select .panel > .btns { position: sticky; bottom: -20px; margin: 12px -24px -20px; padding: 12px 24px 16px; background: linear-gradient(180deg, rgba(32, 14, 44, 0), rgba(32, 14, 44, .96) 30%); z-index: 2; }

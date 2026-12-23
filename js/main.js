@@ -1275,6 +1275,7 @@ function initMenu() {
   });
   buildGasPicker();
   buildAssistPicker();
+  buildSpeedPicker();
   buildDiffPicker();
   $('res-menu').onclick = leaveToMenu;
   $('res-again').onclick = () => {
@@ -1329,9 +1330,9 @@ function renderCoursePicker(el, readonly) {
   opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
   if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
   else if (S.teams) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${cur.kind === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
-  el.insertAdjacentHTML('beforeend', opts);
+  el.insertAdjacentHTML('afterbegin', `<div class="popts-box">${opts}</div>`); // الخيارات في الأعلى حتى تُرى دون تمرير
   el.querySelectorAll('.popt').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.k === 'gspeed') { S.gspeed = b.dataset.v; localStorageSet('rimal-gspeed', S.gspeed); }
+    if (b.dataset.k === 'gspeed') { S.gspeed = b.dataset.v; localStorageSet('rimal-gspeed', S.gspeed); buildSpeedPicker(); }
     else if (b.dataset.k === 'teams') { S.teams = b.dataset.v === '1'; localStorageSet('rimal-teams', S.teams ? '1' : '0'); if (!S.teams && S.bmode === 'flag') { S.bmode = 'lives'; localStorageSet('rimal-bmode', 'lives'); } }
     else { S.bmode = b.dataset.v; localStorageSet('rimal-bmode', S.bmode); }
     renderCoursePicker(el, readonly);
@@ -1402,6 +1403,23 @@ function buildDiffPicker() {
   document.querySelectorAll('#diff .ctl-opt').forEach((b) => {
     b.classList.toggle('sel', b.dataset.d === S.diff);
     b.onclick = () => { S.diff = b.dataset.d; localStorageSet('rimal-diff', S.diff); buildDiffPicker(); };
+  });
+}
+
+// سرعة اللعبة من الإعدادات أيضاً (وفي اللعب الفردي تُطبَّق فوراً حتى أثناء السباق)
+function buildSpeedPicker() {
+  document.querySelectorAll('#gsp .ctl-opt').forEach((b) => {
+    b.classList.toggle('sel', b.dataset.s === S.gspeed);
+    b.onclick = () => {
+      S.gspeed = b.dataset.s;
+      localStorageSet('rimal-gspeed', S.gspeed);
+      if (S.mode === 'race' && !S.demo && S.solo) {
+        S.cur.gspeed = S.gspeed;
+        KART_TUNE.speed = GSPEED[S.gspeed] * (isBattle() ? 0.85 : 1);
+      }
+      if (net.isHost) broadcastLobby();
+      buildSpeedPicker();
+    };
   });
 }
 
