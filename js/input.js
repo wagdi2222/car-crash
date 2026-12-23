@@ -170,7 +170,7 @@ export class Input {
   onTilt(e) {
     if (e.gamma == null) return;
     this.tiltSeen = true;
-    const ang = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+    const ang = screen.orientation && screen.orientation.angle != null ? screen.orientation.angle : (window.orientation != null ? window.orientation : 0);
     // في الوضع الأفقي نستخدم beta، وفي العمودي gamma
     let t;
     if (ang === 90) t = e.beta;
