@@ -11,6 +11,7 @@ import { RenderPass } from '../lib/post/RenderPass.js';
 import { UnrealBloomPass } from '../lib/post/UnrealBloomPass.js';
 import { OutputPass } from '../lib/post/OutputPass.js';
 import { FX } from './fx.js';
+import { GFX, U, dressGroup, refreshMaterials, applyTier, addLights, makeFinalPass, SpeedLines } from './gfx.js';
 import { Boxes, Projectiles, ITEMS, ITEM_KEYS, DEFENSE, rollItem, nearestKart } from './items.js';
 import { Bot } from './ai.js';
 import { Input, CONTROL_TIPS } from './input.js';
@@ -54,11 +55,14 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, 1, 0.5, 3000);
 
 // المعالجة اللاحقة: توهّج الأضواء والانفجارات
-const composer = new EffectComposer(renderer);
+// هدف رسم متعدد العينات: حواف ناعمة مع بقاء تأثير التوهّج
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: renderer.capabilities.isWebGL2 ? 4 : 0 }));
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.45, 0.92);
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.36, 0.5, 1.05);
 composer.addPass(bloom);
-composer.addPass(new OutputPass());
+const finalPass = makeFinalPass(new OutputPass());
+composer.addPass(finalPass);
+const speedLines = new SpeedLines(scene);
 
 // إعدادات الجودة
 const QUALITY = {
@@ -66,6 +70,21 @@ const QUALITY = {
   medium: { label: 'متوسطة', ratio: 1.5, shadows: 1024, bloom: false },
   low: { label: 'منخفضة', ratio: 1, shadows: 0, bloom: false },
 };
+// دقة متكيّفة: إن بطؤ الجهاز نخفّض دقة الصورة تدريجياً، ثم الجودة، لتبقى الحركة سلسة
+const dyn = { scale: 1, t: 0, n: 0, wait: 3 };
+function adaptQuality(raw) {
+  if (S.noAdapt || S.paused || document.hidden) { dyn.t = dyn.n = 0; dyn.wait = 2; return; }
+  if (dyn.wait > 0) { dyn.wait -= raw; return; } // نتجاهل ثواني التحميل الأولى
+  dyn.t += raw; dyn.n++;
+  if (dyn.t < 2) return;
+  const fps = dyn.n / dyn.t;
+  dyn.t = dyn.n = 0;
+  if (fps > 36) return;
+  if (dyn.scale > 0.66) dyn.scale = Math.max(0.65, dyn.scale - (fps < 25 ? 0.2 : 0.1));
+  else if (fps < 26 && S.quality !== 'low') { S.quality = S.quality === 'high' ? 'medium' : 'low'; dyn.scale = 0.85; dyn.wait = 2; buildQualityPicker(); }
+  else return;
+  applyQuality();
+}
 const pmrem = new THREE.PMREMGenerator(renderer);
 let envRT = null;
 
@@ -94,11 +113,12 @@ function loadCourse(id) {
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     const bb = o.geometry.boundingBox;
     const tall = (bb.max.y - bb.min.y) * o.scale.y > 0.6;
-    const farDune = o.parent === track.group && o.geometry.type === 'SphereGeometry';
-    o.castShadow = tall && !farDune;
+    o.castShadow = tall && !o.userData.noShadow;
   });
+  dressGroup(track.group);
   const before = countMeshes(track.group);
-  mergeStatic(track.group);
+  mergeStatic(track.group, 170);
+  addLights(track.group, track.b.lamps, !!track.theme.night);
   console.info(`[${c.id}] meshes: ${before} → ${countMeshes(track.group)}`);
   // انعكاسات السماء على طلاء السيارات
   const envScene = new THREE.Scene();
@@ -106,18 +126,26 @@ function loadCourse(id) {
   envRT = pmrem.fromScene(envScene, 0, 1, 3000);
   scene.environment = envRT.texture;
   applyQuality();
+  dyn.t = dyn.n = 0; dyn.wait = 2.5;
+  KART_GFX.night = !!track.theme.night;
   buildMinimap();
 }
 
 function applyQuality() {
   const q = QUALITY[S.quality] || QUALITY.medium;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio) * dyn.scale);
   const shadows = q.shadows > 0;
   if (renderer.shadowMap.enabled !== shadows) {
     renderer.shadowMap.enabled = shadows;
     scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; }); });
   }
   KART_GFX.realShadows = shadows;
+  const low = S.quality === 'low';
+  const changed = GFX.tier !== S.quality;
+  applyTier(scene, S.quality in QUALITY ? S.quality : 'medium');
+  if (changed) refreshMaterials(scene);
+  if (track) track.group.traverse((o) => { if (o.userData.full) o.count = low ? Math.floor(o.userData.full * 0.4) : o.userData.full; });
+  document.body.classList.toggle('gfx-low', low);
   if (track) {
     const sun = track.env.sun;
     sun.castShadow = shadows;
@@ -204,6 +232,7 @@ function clearRace() {
   S.karts.clear(); S.ais.clear(); S.me = null;
   for (const id of [...projs.list.keys()]) projs.remove(id, false);
   lockMark.visible = false;
+  fx.clear();
   if (FLAG) { scene.remove(FLAG.group); disposeGroup(FLAG.group); FLAG = null; }
   if (boxes) boxes.list.forEach((b) => { b.active = true; b.m.visible = true; b.m.scale.setScalar(1); });
 }
@@ -437,6 +466,11 @@ function updateRace(dt) {
     k.mesh.visible = !k.out && (k === me || S.demo || d > (behindMe ? 9 : 6)) && !(k.invT > 0 && Math.floor(performance.now() / 90) % 2);
     if (!k.mesh.visible) k.shadow.visible = false;
   }
+  // اهتزاز خفيف عند انفجار قريب
+  if (fx.boom) {
+    if (me && !S.demo) { const d = Math.hypot(fx.boom.x - me.pos.x, fx.boom.z - me.pos.z); if (d < 34) S.camShake = Math.max(S.camShake || 0, 0.45 * (1 - d / 34)); }
+    fx.boom = null;
+  }
   if (me && me.stormT > 0) fx.storm(camera.position);
   followSun(camLook);
 }
@@ -545,6 +579,7 @@ function checkBattleEnd(dt, rank) {
     showMsg(win === S.me ? 'فزت بالمعركة! 🏆' : `الفائز: ${win.name}`, 'go');
   }
   audio.play('win');
+  if (S.cur.teams ? winningTeam() === S.me.team : ranking()[0] === S.me) fx.confetti(S.me.pos);
   S.resultsT = 2.5;
 }
 
@@ -904,6 +939,7 @@ function checkLap(k) {
       const pos = ranking().indexOf(k);
       showMsg(pos === 0 ? 'مبروك! المركز الأول 🏆' : `المركز ${ORD[pos]}`, 'go');
       audio.play('win');
+      if (pos < 3) fx.confetti(k.pos);
       S.resultsT = 2.5;
     }
   }
@@ -1212,7 +1248,7 @@ function buildQualityPicker() {
   const el = $('quality');
   el.innerHTML = Object.entries(QUALITY).map(([k, q]) => `<button class="ctl-opt ${k === S.quality ? 'sel' : ''}" data-q="${k}">${q.label}</button>`).join('');
   el.querySelectorAll('.ctl-opt').forEach((b) => b.addEventListener('click', () => {
-    S.quality = b.dataset.q;
+    S.quality = b.dataset.q; dyn.scale = 1;
     localStorageSet('rimal-quality', S.quality);
     applyQuality();
     buildQualityPicker();
@@ -1667,7 +1703,7 @@ net.onMessage = (m) => {
 };
 
 // ---------- الحلقة الرئيسية ----------
-let last = performance.now();
+let last = performance.now(), lastReal = last;
 function frame(now) {
   requestAnimationFrame(frame);
   // على الأجهزة البطيئة: نقسم الإطار الطويل إلى خطوتين بدل إبطاء اللعبة
@@ -1679,6 +1715,13 @@ function frame(now) {
   for (let i = 0; i < steps; i++) updateRace(raw * scale / steps);
   const dt = raw;
   if (!S.paused) { boxes.update(dt); fx.update(dt); }
+  adaptQuality(now - lastReal > 0 ? (now - lastReal) / 1000 : 0); lastReal = now;
+  U.uTime.value = (U.uTime.value + raw) % 10000;
+  // إحساس السرعة: خطوط هواء عند الأطراف وضبابية خفيفة مع التعزيز
+  const me = !S.demo && !S.paused && S.me && !S.me.out ? S.me : null;
+  const rush = me && S.started && !me.finished ? Math.max(me.boostT > 0 || me.carpetT > 0 ? 1 : 0, Math.min(0.2, Math.max(0, me.speed / (KART_TUNE.speed || 1) - 38) * 0.02)) : 0;
+  speedLines.update(rush, raw, camera.aspect);
+  finalPass.uniforms.uBlur.value += ((rush >= 1 ? 0.045 : 0) - finalPass.uniforms.uBlur.value) * Math.min(1, raw * 6);
   if (QUALITY[S.quality].bloom) composer.render(); else renderer.render(scene, camera);
 }
 
@@ -1687,4 +1730,4 @@ startDemo();
 showScreen('menu');
 requestAnimationFrame(frame);
 // أداة للاختبار الآلي: تشغيل المحاكاة بسرعة دون رسم
-window.__game = { S, net, get track() { return track; }, projs, input, loadCourse, sim(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updateRace(dt); boxes.update(dt); fx.update(dt); } } };
+window.__game = { S, net, renderer, scene, camera, fx, get track() { return track; }, projs, input, loadCourse, sim(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updateRace(dt); boxes.update(dt); fx.update(dt); } } };

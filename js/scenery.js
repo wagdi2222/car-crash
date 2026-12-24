@@ -1,5 +1,6 @@
 // عناصر الديكور المشتركة بين الحلبات
 import * as THREE from '../lib/three.module.min.js';
+import { kinded } from './gfx.js';
 
 export function rng(seed) {
   let s = seed >>> 0;
@@ -67,33 +68,129 @@ export function disposeGroup(group) {
     for (const m of mats) {
       for (const k of ['map', 'emissiveMap']) if (m[k]) m[k].dispose();
       m.dispose();
+      if (m.userData && m.userData.lo) m.userData.lo.dispose();
     }
+    if (o.userData.hiMat) o.userData.hiMat.dispose();
+    if (o.isInstancedMesh) o.dispose();
   });
 }
 
 const L = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
 
+// سعفة نخيل بأوراق مشقوقة (نسيج شفاف الأطراف)
+function frondTexture() {
+  return canvasTex(256, 512, (g, w, h) => {
+    const r = rng(5);
+    g.clearRect(0, 0, w, h);
+    g.lineCap = 'round';
+    for (let k = 0; k < 46; k++) {
+      const t = k / 45, y = h - 14 - t * (h - 50), len = Math.sin(Math.min(1, 0.12 + t * 1.05) * Math.PI * 0.93) * w * 0.47 + 10;
+      for (const s of [-1, 1]) {
+        const l = 26 + r() * 20;
+        g.strokeStyle = `hsl(${74 + r() * 24}, ${42 + r() * 16}%, ${l}%)`;
+        g.lineWidth = 7.5 - t * 3;
+        g.beginPath(); g.moveTo(w / 2, y);
+        g.quadraticCurveTo(w / 2 + s * len * 0.55, y - 22, w / 2 + s * len, y - 8 - r() * 26); g.stroke();
+      }
+    }
+    g.strokeStyle = '#a9a25a'; g.lineWidth = 8; g.beginPath(); g.moveTo(w / 2, h); g.lineTo(w / 2, 26); g.stroke();
+  });
+}
+// خصلة عشب جاف
+function tuftTexture(green) {
+  return canvasTex(128, 128, (g, w, h) => {
+    const r = rng(12);
+    g.lineCap = 'round';
+    for (let k = 0; k < 42; k++) {
+      const a = (r() - 0.5) * 2.1, l = 50 + r() * 70, x = w / 2 + (r() - 0.5) * 26;
+      g.strokeStyle = `hsl(${(green ? 70 : 42) + r() * 18}, ${32 + r() * 20}%, ${30 + r() * 30}%)`; g.lineWidth = 2 + r() * 2.5;
+      g.beginPath(); g.moveTo(x, h); g.quadraticCurveTo(x + Math.sin(a) * l * 0.4, h - l * 0.7, x + Math.sin(a) * l, h - Math.cos(a) * l); g.stroke();
+    }
+  });
+}
+const WIN_F = new THREE.PlaneGeometry(1.35, 2), WIN_G = new THREE.PlaneGeometry(0.95, 1.6);
+// صخرة طبيعية: كرة مشوّهة بحواف غير منتظمة
+function rockGeometry(seed) {
+  const g = new THREE.IcosahedronGeometry(1, 1), a = g.attributes.position, v = new THREE.Vector3(), r = rng(seed);
+  const cuts = [];
+  for (let k = 0; k < 9; k++) cuts.push([new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(), 0.62 + r() * 0.25]);
+  for (let i = 0; i < a.count; i++) {
+    v.fromBufferAttribute(a, i);
+    let m = 1.05 + Math.sin(v.x * 5 + seed) * Math.cos(v.y * 4.3) * 0.08 + Math.sin(v.z * 7.7 + seed) * 0.05;
+    for (const [n, d] of cuts) { const q = v.dot(n); if (q * m > d) m = d / q; } // وجوه مقطوعة كالصخر المكسور
+    v.multiplyScalar(m); a.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 export class Builder {
-  constructor(group, r) {
-    this.g = group; this.r = r;
+  constructor(group, r, theme = {}) {
+    this.g = group; this.r = r; this.theme = theme;
+    this.v = rng(4242); // عشوائية بصرية منفصلة: لا تغيّر أماكن العوائق
+    this.lamps = [];
+    this.cache = new Map();
     this.m = {
-      trunk: L(0x8a5a2b), leaf: L(0x3f8f3a, { side: THREE.DoubleSide }), date: L(0xb5651d),
-      wall: L(0xf1e2c4), wall2: L(0xd8b98a), door: L(0x5a2d0c),
-      teal: L(0x1aa39a), gold: L(0xf2c14e, { emissive: 0x3a2500 }), blue: L(0x2e5aa8),
-      camel: L(0xc08a4f), rug: L(0xb02e2e), pole: L(0x3b2a1a),
+      trunk: L(0x8f6a40), leaf: kinded(L(0xffffff, { map: frondTexture(), alphaTest: 0.35, side: THREE.DoubleSide }), 'leaf'), date: L(0xb5651d),
+      wall: L(0xf1e2c4), wall2: L(0xd8b98a), door: L(0x5a2d0c), trim: L(0xe9d8b4),
+      teal: new THREE.MeshStandardMaterial({ color: 0x1aa39a, roughness: 0.35 }), gold: kinded(new THREE.MeshStandardMaterial({ color: 0xf0b73c, roughness: 0.34, metalness: 0.75, emissive: 0x2a1a00 }), 'plain'), blue: new THREE.MeshStandardMaterial({ color: 0x2e5aa8, roughness: 0.35 }),
+      camel: L(0xc08a4f), rug: L(0xb02e2e), pole: L(0x3b2a1a), glass: kinded(new THREE.MeshStandardMaterial({ color: 0x1b2a33, roughness: 0.15, metalness: 0.2 }), 'plain'),
+      lit: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb04a).multiplyScalar(1.5) }),
       lamp: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc85a).multiplyScalar(2.2) }), cap: L(0xc9962c),
-      rock: L(0xa8683a, { flatShading: true }), dark: L(0x222222), white: L(0xffffff),
+      rock: kinded(L(0xa8683a), 'rock'), dark: L(0x222222), white: L(0xffffff),
     };
-    const lg = new THREE.PlaneGeometry(1.6, 7, 1, 4);
+    // سعفة مقوّسة ومطوية قليلاً من الوسط
+    const lg = new THREE.PlaneGeometry(2.5, 6.6, 2, 3);
     const a = lg.attributes.position;
     for (let i = 0; i < a.count; i++) {
-      const y = a.getY(i) + 3.5;
-      a.setX(i, a.getX(i) * Math.sin((y / 7) * Math.PI) * 1.2);
-      a.setZ(i, -(y * y) * 0.06);
-      a.setY(i, y);
+      const y = a.getY(i) + 3.3, x = a.getX(i);
+      a.setXYZ(i, x * 0.92, y * (1 - y * 0.018), -(y * y) * 0.085 - Math.abs(x) * 0.34);
     }
     lg.computeVertexNormals();
     this.leafGeo = lg;
+    this.rocks = [11, 23, 37, 52].map(rockGeometry);
+  }
+
+  // مادة واحدة لكل لون: يقلّل عمليات الرسم
+  c(color, o) {
+    const key = color + (o ? JSON.stringify(o) : '');
+    if (!this.cache.has(key)) this.cache.set(key, L(color, o));
+    return this.cache.get(key);
+  }
+
+  // حصى وأعشاب متناثرة، كلها في عمليات رسم قليلة
+  scatter(theme, spot) {
+    const r = rng(909), green = theme.scenery === 'mountain' || theme.layout === 'oasis';
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
+    const fill = (mesh, n, place) => {
+      let k = 0;
+      for (let i = 0; i < n * 2 && k < n; i++) { const s = spot(r); if (!s) continue; place(k++, s); }
+      mesh.count = k; mesh.userData.full = k; mesh.userData.keep = true; mesh.userData.noShadow = true;
+      mesh.computeBoundingSphere();
+      this.g.add(mesh);
+    };
+    const base = new THREE.Color(theme.ground.base);
+    const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), kinded(L(0xffffff), 'rock'), 360);
+    fill(stones, 360, (k, s) => {
+      const z = (0.12 + r() * r() * 0.6) * s[2];
+      m4.compose(p.set(s[0], z * 0.25, s[1]), q.setFromEuler(e.set(r() * 6, r() * 6, r() * 6)), sc.set(z, z * (0.6 + r() * 0.4), z));
+      stones.setMatrixAt(k, m4); stones.setColorAt(k, c.copy(base).multiplyScalar(0.55 + r() * 0.45));
+    });
+    if (theme.scenery === 'souq') return;
+    const tg = new THREE.BufferGeometry(), pos = [], uv = [], nor = [], idx = [];
+    for (let k = 0; k < 3; k++) {
+      const a = k / 3 * Math.PI, x = Math.cos(a) * 0.6, z = Math.sin(a) * 0.6, o = pos.length / 3;
+      pos.push(-x, 0, -z, x, 0, z, -x, 1, -z, x, 1, z); uv.push(0, 0, 1, 0, 0, 1, 1, 1);
+      for (let j = 0; j < 4; j++) nor.push(0, 1, 0);
+      idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+    }
+    tg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); tg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); tg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); tg.setIndex(idx);
+    const tufts = new THREE.InstancedMesh(tg, kinded(L(0xffffff, { map: tuftTexture(green), alphaTest: 0.35, side: THREE.DoubleSide }), 'leaf'), 420);
+    fill(tufts, 420, (k, s) => {
+      const z = (0.6 + r() * 0.9) * s[2];
+      m4.compose(p.set(s[0], -0.03, s[1]), q.setFromEuler(e.set(0, r() * 6, 0)), sc.set(z * 1.3, z, z * 1.3));
+      tufts.setMatrixAt(k, m4);
+    });
   }
 
   add(o, x, z, rotY) {
@@ -105,17 +202,22 @@ export class Builder {
 
   palm(x, z, h = 9, leafMat) {
     const r = this.r, g = new THREE.Group();
-    const segs = 6, lean = (r() - 0.5) * 0.3;
+    const segs = 9, lean = (r() - 0.5) * 0.5, v = this.v;
+    // جذع بحلقات متراكبة
     for (let k = 0; k < segs; k++) {
-      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.45 - k * 0.03, 0.55 - k * 0.03, h / segs, 7), this.m.trunk);
-      s.position.set(Math.sin(lean) * k * h / segs * 0.5, (k + 0.5) * h / segs, 0);
+      const t = k / segs, s = new THREE.Mesh(new THREE.CylinderGeometry(0.46 - t * 0.14, 0.34 - t * 0.1, h / segs * 1.08, 6, 1, true), this.m.trunk);
+      s.position.set(Math.sin(lean) * h * 0.5 * t * t, (k + 0.5) * h / segs, 0);
+      s.rotation.z = -Math.sin(lean) * t;
       g.add(s);
     }
     const top = new THREE.Group();
     top.position.set(Math.sin(lean) * h * 0.5, h, 0);
-    for (let k = 0; k < 8; k++) {
-      const l = new THREE.Mesh(this.leafGeo, leafMat || this.m.leaf);
-      l.rotation.set(-0.6 - r() * 0.4, (k / 8) * Math.PI * 2, 0, 'YXZ');
+    for (let k = 0; k < 13; k++) {
+      const l = new THREE.Mesh(this.leafGeo, leafMat || this.m.leaf), up = k >= 9;
+      const j0 = k < 8 ? r() : v();
+      l.rotation.set(-(up ? 0.3 : 0.75) - j0 * 0.45, (k / (up ? 6 : 9)) * Math.PI * 2 + (up ? 0.4 : 0) + v() * 0.3, 0, 'YXZ');
+      l.scale.setScalar((up ? 0.75 : 0.92) + v() * 0.2);
+      l.position.y = up ? 0.15 : 0;
       top.add(l);
     }
     for (let k = 0; k < 4; k++) {
@@ -137,13 +239,34 @@ export class Builder {
     door.position.set(0, 1.6, d / 2); g.add(door);
     const arch = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.3, 12, 1, false, 0, Math.PI), this.m.door);
     arch.rotation.set(Math.PI / 2, 0, Math.PI / 2); arch.position.set(0, 3.2, d / 2); g.add(arch);
+    // سترة السطح وشرفاته، ونوافذ مقوسة على الجهات الأربع، وعوارض خشبية بارزة
+    const v = this.v, trim = this.m.trim, box = (bw, bh, bd2, mat, x2, y2, z2) => { const q = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd2), mat); q.position.set(x2, y2, z2); g.add(q); return q; };
+    box(w + 0.5, 0.35, d + 0.5, trim, 0, h - 0.7, 0);
+    for (const s of [-1, 1]) { box(w + 0.3, 0.7, 0.35, wm, 0, h + 0.3, s * (d / 2)); box(0.35, 0.7, d + 0.3, wm, s * (w / 2), h + 0.3, 0); }
+    if (w < 24) for (const s of [-1, 1]) for (const c of [-1, 1]) box(0.7, 1.3, 0.7, trim, s * w / 2, h + 0.55, c * d / 2);
+    box(2.6, 0.3, 0.5, trim, 0, 4.5, d / 2 + 0.05); for (const s of [-1, 1]) box(0.3, 4.4, 0.5, trim, s * 1.25, 2.2, d / 2 + 0.05);
+    for (let q = -Math.floor(w / 3.4) / 2; q <= Math.floor(w / 3.4) / 2; q++) box(0.22, 0.22, 0.9, this.m.pole, q * 3, h - 1.25, d / 2 + 0.3);
+    const lit = this.theme.night;
+    for (let y = 3.4; y < h - 1.6; y += 4) for (let side = 0; side < 4; side++) {
+      const span = side % 2 ? d : w, off = (side % 2 ? w : d) / 2, n = Math.max(1, Math.min(6, Math.floor(span / 4.5)));
+      for (let q = 0; q < n; q++) {
+        const u = (q - (n - 1) / 2) * (span / n);
+        if (side === 0 && (opts.windows ? y > 4 : Math.abs(u) < 2.4 && y < 5)) continue;
+        const a = side * Math.PI / 2, wx = Math.sin(a) * (off + 0.03) + Math.cos(a) * u, wz = Math.cos(a) * (off + 0.03) - Math.sin(a) * u;
+        const f = new THREE.Mesh(WIN_F, trim), gl = new THREE.Mesh(WIN_G, lit && v() > 0.45 ? this.m.lit : this.m.glass);
+        f.position.set(wx, y + 0.4, wz); gl.position.set(wx + Math.sin(a) * 0.05, y + 0.4, wz + Math.cos(a) * 0.05);
+        f.rotation.y = gl.rotation.y = a; f.userData.noShadow = gl.userData.noShadow = true; g.add(f, gl);
+      }
+    }
     if (opts.windows) {
       // مشربيات خشبية
       const mm = opts.windowMat || this.m.door;
       for (let y = 5; y < h - 1.5; y += 4) {
         for (const s of [-1, 1]) {
-          const win = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.2, 0.8), mm);
-          win.position.set(s * w * 0.27, y, d / 2 + 0.3); g.add(win);
+          box(2, 2.4, 0.9, mm, s * w * 0.27, y, d / 2 + 0.35);
+          box(2.3, 0.2, 1.2, this.m.pole, s * w * 0.27, y + 1.3, d / 2 + 0.4); box(2.2, 0.25, 1.1, this.m.pole, s * w * 0.27, y - 1.3, d / 2 + 0.4);
+          const back = lit ? this.m.lit : this.m.glass;
+          for (const o of [-0.5, 0.5]) for (const o2 of [-0.55, 0.55]) { const q = new THREE.Mesh(WIN_G, back); q.scale.set(0.65, 0.5, 1); q.position.set(s * w * 0.27 + o, y + o2, d / 2 + 0.82); q.userData.noShadow = true; g.add(q); }
         }
       }
     }
@@ -200,44 +323,63 @@ export class Builder {
     const g = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, h, 6), this.m.pole); pole.position.y = h / 2; g.add(pole);
     const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.6, 0), this.m.lamp); lamp.position.y = h + 0.5; lamp.scale.y = 1.4; g.add(lamp);
+    this.lamps.push({ x, y: h + 0.5, z });
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.7, 8), this.m.cap); cap.position.y = h + 1.6; g.add(cap);
     return this.add(g, x, z);
   }
 
   rock(x, z, size, mat) {
     const r = this.r;
-    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(size || 1.5 + r() * 3, 0), mat || this.m.rock);
-    m.position.y = 0.5; m.scale.y = 0.6 + r() * 0.6; m.rotation.set(r(), r(), r());
+    const sz = size || 1.5 + r() * 3;
+    const m = new THREE.Mesh(this.rocks[Math.floor(this.v() * 4)], mat || this.m.rock);
+    m.scale.setScalar(sz);
+    m.position.y = 0.5; m.scale.y = sz * (0.6 + r() * 0.6); m.rotation.set(r(), r(), r());
     return this.add(m, x, z);
   }
 
   // كتلة صخرية مسطحة القمة (وادي رم)
   mesa(x, z, rad, h, mat) {
     const r = this.r, g = new THREE.Group();
-    const layers = 3;
-    for (let k = 0; k < layers; k++) {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(rad * (0.85 - k * 0.12), rad * (1 - k * 0.1), h / layers, 7 + k, 1), mat);
-      m.position.y = h / layers * (k + 0.5);
-      m.rotation.y = r() * 3;
-      m.scale.x = 0.8 + r() * 0.5;
-      g.add(m);
+    let sx = 0;
+    for (let k = 0; k < 3; k++) { r(); sx += 0.8 + r() * 0.5; }
+    // جرف بطبقات: حواف بارزة وأخاديد عمودية ناتجة عن التعرية
+    const A = 30, H = 13, pos = [], idx = [], v = this.v, p1 = v() * 6, p2 = v() * 6, p3 = v() * 6;
+    const ledge = []; for (let j = 0; j <= H; j++) ledge.push((v() - 0.5) * 0.09);
+    for (let j = 0; j <= H; j++) for (let i = 0; i < A; i++) {
+      const a = i / A * Math.PI * 2, t = j / H;
+      const groove = Math.sin(a * 3 + p1) * 0.08 + Math.sin(a * 7 + p2) * 0.055 + Math.sin(a * 13 + p3 + t * 2) * 0.035;
+      const talus = Math.pow(1 - t, 5) * 0.28; // ركام عند القاعدة
+      const q = rad * (0.92 - t * 0.2 + groove + ledge[j] + talus);
+      const cap = j === H ? 0.82 : 1;
+      pos.push(Math.cos(a) * q * cap, h * (j === H ? 1 : t * 0.985) + (j > H - 2 ? Math.sin(a * 5 + p2) * h * 0.015 : 0), Math.sin(a) * q * cap);
+      if (j < H) { const n = j * A + i, n1 = j * A + (i + 1) % A; idx.push(n, n + A, n1, n1, n + A, n1 + A); }
     }
+    const c0 = pos.length / 3; pos.push(0, h * 1.01, 0);
+    for (let i = 0; i < A; i++) idx.push(H * A + i, c0, H * A + (i + 1) % A);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat); m.scale.x = Math.min(1.12, sx / 3); g.add(m);
     return this.add(g, x, z, r() * Math.PI);
   }
 
   tent(x, z) {
     const g = new THREE.Group();
-    const cloth = L(0x2b2420, { side: THREE.DoubleSide });
+    const cloth = this.c(0x2b2420, { side: THREE.DoubleSide });
     const geo = new THREE.CylinderGeometry(0.01, 5, 3.5, 4, 1, true);
     const t = new THREE.Mesh(geo, cloth); t.scale.set(1.6, 1, 1); t.position.y = 1.75; t.rotation.y = Math.PI / 4; g.add(t);
-    const rug = new THREE.Mesh(new THREE.PlaneGeometry(5, 3), L(0xb02e2e)); rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.05, 5); g.add(rug);
+    const rug = new THREE.Mesh(new THREE.PlaneGeometry(5, 3), this.c(0xb02e2e)); rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.05, 5); g.add(rug);
     return this.add(g, x, z, this.r() * Math.PI * 2);
   }
 
   acacia(x, z) {
     const g = new THREE.Group();
     const t = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 4, 6), this.m.trunk); t.position.y = 2; t.rotation.z = 0.15; g.add(t);
-    const c = new THREE.Mesh(new THREE.SphereGeometry(3.5, 10, 6), L(0x6b7d2a, { flatShading: true })); c.scale.y = 0.3; c.position.y = 4.3; g.add(c);
+    const leaf = this.acaciaLeaf || (this.acaciaLeaf = kinded(L(0x75843a), 'leaf')), v = this.v;
+    for (let k = 0; k < 6; k++) {
+      const a = k / 5 * Math.PI * 2, d = k === 5 ? 0 : 1.9 + v() * 0.7, s = k === 5 ? 2.3 : 1.3 + v() * 0.7;
+      const c = new THREE.Mesh(this.rocks[k % 4], leaf); c.scale.set(s, s * 0.42, s); c.position.set(Math.cos(a) * d, 4.2 + v() * 0.6 + (k === 5 ? 0.6 : 0), Math.sin(a) * d); g.add(c);
+      if (k < 5) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.16, 2.6, 5), this.m.trunk); b.position.set(Math.cos(a) * d * 0.5, 3.4, Math.sin(a) * d * 0.5); b.rotation.set(Math.sin(a) * 0.8, 0, -Math.cos(a) * 0.8); g.add(b); }
+    }
     return this.add(g, x, z, this.r() * 6);
   }
 
@@ -245,13 +387,14 @@ export class Builder {
     const r = this.r, g = new THREE.Group();
     const cols = [0xd62828, 0x1aa39a, 0xf2c14e, 0x7b2cbf, 0xf77f00];
     const table = new THREE.Mesh(new THREE.BoxGeometry(5, 1.2, 2.5), this.m.door); table.position.y = 0.6; g.add(table);
-    const aw = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.15, 3.2), L(cols[Math.floor(r() * cols.length)]));
+    const aw = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.15, 3.2), this.c(cols[Math.floor(r() * cols.length)]));
     aw.position.set(0, 3.6, 0.3); aw.rotation.x = 0.2; g.add(aw);
+    for (const o of [-2, 0, 2]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.17, 3.22), this.m.white); st.position.set(o, 3.605, 0.3); st.rotation.x = 0.2; g.add(st); }
     for (const s of [-1, 1]) {
       const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.6, 5), this.m.pole); p.position.set(s * 2.6, 1.8, 1.5); g.add(p);
     }
     for (let k = 0; k < 4; k++) {
-      const jar = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), L(cols[Math.floor(r() * cols.length)]));
+      const jar = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), this.c(cols[Math.floor(r() * cols.length)]));
       jar.position.set(-1.8 + k * 1.2, 1.5, 0); g.add(jar);
     }
     return this.add(g, x, z, rot);
@@ -259,7 +402,7 @@ export class Builder {
 
   dhow(x, z, rot) {
     const g = new THREE.Group();
-    const hull = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.2, 12, 8, 1, false, 0, Math.PI), L(0x7a4a22, { side: THREE.DoubleSide }));
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.2, 12, 8, 1, false, 0, Math.PI), this.c(0x7a4a22, { side: THREE.DoubleSide }));
     // نصف أسطوانة مقلوبة: محورها على x وجانبها المفتوح للأعلى
     hull.rotation.set(0, 0, -Math.PI / 2);
     hull.position.y = 1.2;
@@ -268,7 +411,7 @@ export class Builder {
     const sailGeo = new THREE.BufferGeometry();
     sailGeo.setAttribute('position', new THREE.Float32BufferAttribute([1, 11, 0, -5, 2.5, 0, 5, 3, 0], 3));
     sailGeo.computeVertexNormals();
-    const sail = new THREE.Mesh(sailGeo, L(0xfff3d6, { side: THREE.DoubleSide })); g.add(sail);
+    const sail = new THREE.Mesh(sailGeo, this.c(0xfff3d6, { side: THREE.DoubleSide })); g.add(sail);
     return this.add(g, x, z, rot);
   }
 
@@ -305,7 +448,7 @@ export class Builder {
   lighthouse(x, z) {
     const g = new THREE.Group();
     for (let k = 0; k < 5; k++) {
-      const s = new THREE.Mesh(new THREE.CylinderGeometry(2.6 - k * 0.3, 3 - k * 0.3, 6, 12), k % 2 ? this.m.white : L(0xd62828));
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(2.6 - k * 0.3, 3 - k * 0.3, 6, 12), k % 2 ? this.m.white : this.c(0xd62828));
       s.position.y = 3 + k * 6; g.add(s);
     }
     const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), this.m.lamp); lamp.position.y = 32; g.add(lamp);
@@ -315,7 +458,7 @@ export class Builder {
   umbrella(x, z) {
     const g = new THREE.Group();
     const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3, 5), this.m.white); p.position.y = 1.5; g.add(p);
-    const top = new THREE.Mesh(new THREE.ConeGeometry(2.2, 0.8, 10), L(this.r() > 0.5 ? 0xd62828 : 0x1aa39a)); top.position.y = 3.2; g.add(top);
+    const top = new THREE.Mesh(new THREE.ConeGeometry(2.2, 0.8, 10), this.c(this.r() > 0.5 ? 0xd62828 : 0x1aa39a)); top.position.y = 3.2; g.add(top);
     return this.add(g, x, z);
   }
 
@@ -323,7 +466,7 @@ export class Builder {
   stringLights(a, b, h = 9) {
     const n = 14;
     const glow = (c) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(2.2) });
-    const mats = [glow(0xffc85a), glow(0xff6b4a), glow(0x7ff7e8)];
+    const mats = this.bulbs || (this.bulbs = [glow(0xffc85a), glow(0xff6b4a), glow(0x7ff7e8)]);
     const geo = new THREE.OctahedronGeometry(0.4, 0);
     for (let k = 0; k <= n; k++) {
       const t = k / n;
@@ -331,6 +474,7 @@ export class Builder {
       m.position.set(a.x + (b.x - a.x) * t, h - Math.sin(t * Math.PI) * 2.2, a.z + (b.z - a.z) * t);
       m.scale.y = 1.5;
       this.g.add(m);
+      if (k % 3 === 1) this.lamps.push({ x: m.position.x, y: m.position.y, z: m.position.z });
     }
     for (const p of [a, b]) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, h, 6), this.m.pole);
@@ -341,15 +485,18 @@ export class Builder {
 
 // دمج الأجسام الثابتة ذات المادة نفسها في جسم واحد لتقليل عدد عمليات الرسم
 // (مهم جداً للساحات الكبيرة وللجوال)
-export function mergeStatic(group) {
+export function mergeStatic(group, cellSize = 0) {
   group.updateMatrixWorld(true);
-  const buckets = new Map();
+  const buckets = new Map(), wp = new THREE.Vector3();
   const victims = [];
   group.traverse((o) => {
     if (!o.isMesh || o.userData.keep) return;
     const m = o.material;
     if (Array.isArray(m) || m.isShaderMaterial || m.transparent) return;
-    const key = m.uuid + (o.castShadow ? 'c' : '') + (o.receiveShadow ? 'r' : '');
+    // تقسيم مكاني: ما هو خارج مجال الرؤية لا يُرسم أصلاً
+    let cell = '';
+    if (cellSize) { wp.setFromMatrixPosition(o.matrixWorld); cell = Math.floor(wp.x / cellSize) + ',' + Math.floor(wp.z / cellSize); }
+    const key = m.uuid + (o.castShadow ? 'c' : '') + (o.receiveShadow ? 'r' : '') + cell;
     if (!buckets.has(key)) buckets.set(key, { mat: m, cast: o.castShadow, recv: o.receiveShadow, list: [] });
     buckets.get(key).list.push(o);
     victims.push(o);

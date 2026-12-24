@@ -1,6 +1,7 @@
 // حلبة السباق: منحنى مغلق + الطريق + بيئة المكان وديكوره
 import * as THREE from '../lib/three.module.min.js';
 import { rng, canvasTex, textTexture, Builder } from './scenery.js';
+import { U, kinded, tiered, skyMaterial, waterMat, horizonTerrain } from './gfx.js';
 
 export const ROAD_W = 24;
 export const LIMIT = ROAD_W / 2 + 13; // حدود الحلبة الجانبية
@@ -9,38 +10,20 @@ export const LIMIT = ROAD_W / 2 + 13; // حدود الحلبة الجانبية
 export function buildEnvironment(group, scene, theme, seed) {
   const s = theme.sky;
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 16), new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: {
-      top: { value: v3(s.top) }, mid: { value: v3(s.mid) }, hor: { value: v3(s.hor) },
-      sd: { value: v3(s.sun).normalize() }, sc: { value: v3(s.sunCol) },
-      moon: { value: s.moon ? 1 : 0 }, stars: { value: s.stars ? 1 : 0 },
-    },
-    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `varying vec3 vP; uniform vec3 top, mid, hor, sd, sc; uniform float moon, stars;
-      float h21(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164))) * 43758.5453); }
-      void main(){
-        float h = vP.y;
-        vec3 c = h > 0.12 ? mix(mid, top, smoothstep(0.12, 0.7, h)) : mix(hor, mid, smoothstep(-0.05, 0.12, h));
-        float s = max(dot(vP, sd), 0.0);
-        if (moon > 0.5) {
-          c += sc * smoothstep(0.9993, 0.9996, s) * 1.2 + vec3(0.4,0.45,0.7) * pow(s, 40.0) * 0.3;
-        } else {
-          c += sc * pow(s, 400.0) * 2.0 + vec3(1.0,0.6,0.3) * pow(s, 12.0) * 0.35;
-        }
-        if (stars > 0.5 && h > 0.05) {
-          vec3 q = floor(vP * 260.0);
-          float st = step(0.9965, h21(q));
-          c += vec3(st) * smoothstep(0.05, 0.3, h) * 0.9;
-        }
-        gl_FragColor = vec4(c,1.);
-      }`,
-  }));
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1400, 48, 24), skyMaterial(theme));
+  sky.frustumCulled = false;
+  sky.renderOrder = 1; // تُرسم بعد الأرض والمباني فلا نحسب ما تحجبه
   group.add(sky);
 
   scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1], theme.fog[2]);
-  group.add(new THREE.HemisphereLight(theme.hemi[0], theme.hemi[1], theme.hemi[2]));
-  const sun = new THREE.DirectionalLight(theme.sun[0], theme.sun[1]);
+  // إضاءة بتباين واقعي: شمس قوية وظلال أعمق (وفي الليل قمر أوضح)
+  const night = !!s.moon;
+  group.add(new THREE.HemisphereLight(theme.hemi[0], theme.hemi[1], theme.hemi[2] * (night ? 1.7 : 0.95)));
+  const sun = new THREE.DirectionalLight(theme.sun[0], theme.sun[1] * (night ? 1.7 : 2.0));
+  U.uSunDir.value.copy(v3(s.sun)).normalize();
+  U.uSunFog.value.setRGB(s.sunCol[0], s.sunCol[1] * 0.8, s.sunCol[2] * 0.5).multiplyScalar(night ? 0.05 : 0.75);
+  U.uLeaf.value = night ? 0.03 : 0.2;
+  U.uRip.value = theme.dunes && theme.scenery !== 'mountain' ? 1 : 0;
   sun.position.copy(v3(s.sun)).multiplyScalar(500);
   // ظلال تتبع اللاعب (تُفعَّل حسب إعداد الجودة)
   sun.castShadow = true;
@@ -53,39 +36,15 @@ export function buildEnvironment(group, scene, theme, seed) {
 
   const r = rng(seed);
   const gd = theme.ground;
-  const tex = canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = gd.base; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 9000; i++) {
-      g.fillStyle = r() > 0.5 ? gd.a : gd.b;
-      g.fillRect(r() * w, r() * h, 2 + r() * 3, 1 + r() * 2);
-    }
-    g.strokeStyle = gd.ripple; g.lineWidth = 3;
-    for (let y = 0; y < h; y += 22) {
-      g.beginPath();
-      for (let x = 0; x <= w; x += 8) g.lineTo(x, y + Math.sin(x / 30 + y) * 5);
-      g.stroke();
-    }
-  }, [60, 60]);
-  let groundMat = new THREE.MeshLambertMaterial({ map: tex });
-  if (theme.water) groundMat = new THREE.MeshLambertMaterial({ color: theme.water, emissive: 0x05303f });
+  const groundMat = theme.water ? waterMat(theme.water) : kinded(new THREE.MeshLambertMaterial({ color: gd.base }), 'sand');
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.05;
   group.add(ground);
 
   if (theme.dunes) {
-    const duneMat = new THREE.MeshLambertMaterial({ color: theme.dunes, flatShading: theme.scenery === 'canyon' });
-    const duneGeo = new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-    for (let i = 0; i < 46; i++) {
-      const a = (i / 46) * Math.PI * 2 + r() * 0.1;
-      const d = 520 + r() * 380;
-      const m = new THREE.Mesh(duneGeo, duneMat);
-      m.position.set(Math.cos(a) * d, -2, Math.sin(a) * d);
-      const tall = theme.scenery === 'canyon' ? 2.2 : 1;
-      m.scale.set(90 + r() * 120, (25 + r() * 55) * tall, 60 + r() * 90);
-      m.rotation.y = r() * Math.PI;
-      group.add(m);
-    }
+    const style = theme.scenery === 'canyon' || theme.layout === 'rocks' ? 'canyon' : theme.scenery === 'mountain' ? 'mountain' : 'desert';
+    group.add(horizonTerrain(style, theme.dunes, r));
   }
   return { sky, sun };
 }
@@ -117,11 +76,13 @@ export class Track {
     if (this.theme.water) this.buildIsland();
     this.buildRoad();
     this.buildStartGate();
+    this.buildFestival();
     this.buildPads();
     this.jumpSpots = [];
     this.buildJumps();
-    this.b = new Builder(this.group, rng(seed + 1));
+    this.b = new Builder(this.group, rng(seed + 1), this.theme);
     ({ desert: () => this.sceneryDesert(), souq: () => this.scenerySouq(), coast: () => this.sceneryCoast(), canyon: () => this.sceneryCanyon(), mountain: () => this.sceneryMountain() })[this.theme.scenery]();
+    this.b.scatter(this.theme, (rr) => this.scatterSpot(rr));
     for (const i of course.boxes) {
       const p = this.points[i], r = this.rights[i];
       for (const lat of [-8, -2.7, 2.7, 8]) this.boxSpots.push(new THREE.Vector3(p.x + r.x * lat, 1.4, p.z + r.z * lat));
@@ -210,18 +171,28 @@ export class Track {
     return null;
   }
 
-  // شريط على طول المسار بين إزاحتين جانبيتين
-  ribbon(a, b, y, mat, colorsFn) {
-    const N = this.N, pos = [], idx = [], col = [];
+  // مكان عشوائي للحصى والشجيرات بجانب الطريق
+  scatterSpot(rr) {
+    const i = Math.floor(rr() * this.N), p = this.points[i], r = this.rights[i], s = rr() > 0.5 ? 1 : -1;
+    const near = rr() < 0.3, d = near ? ROAD_W / 2 + 7 + rr() * 5 : LIMIT + 3 + rr() * rr() * 45;
+    const x = p.x + r.x * d * s, z = p.z + r.z * d * s;
+    return this.distToRoad(x, z) > ROAD_W / 2 + 5 ? [x, z, near ? 0.55 : 1] : null;
+  }
+
+  // شريط على طول المسار بين إزاحتين جانبيتين (بارتفاعين مختلفين إن لزم)، مع إحداثيات نسيج بالأمتار
+  ribbon(a, b, y, mat, y2 = y, tile = 4) {
+    const N = this.N, pos = [], idx = [], uv = [];
+    let v = 0;
     for (let i = 0; i <= N; i++) {
       const k = i % N, p = this.points[k], r = this.rights[k];
-      pos.push(p.x + r.x * a, y, p.z + r.z * a, p.x + r.x * b, y, p.z + r.z * b);
-      if (colorsFn) { const c = colorsFn(i); col.push(c.r, c.g, c.b, c.r, c.g, c.b); }
+      if (i > 0) v += this.points[(i - 1) % N].distanceTo(p) / tile;
+      pos.push(p.x + r.x * a, y, p.z + r.z * a, p.x + r.x * b, y2, p.z + r.z * b);
+      uv.push(0, v, 1, v);
       if (i < N) { const q = i * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    if (colorsFn) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat);
@@ -231,41 +202,17 @@ export class Track {
 
   buildIsland() {
     const sand = this.theme.ground;
-    const tex = canvasTex(256, 256, (g, w, h) => {
-      g.fillStyle = sand.base; g.fillRect(0, 0, w, h);
-      const r = rng(5);
-      for (let i = 0; i < 3000; i++) { g.fillStyle = r() > 0.5 ? sand.a : sand.b; g.fillRect(r() * w, r() * h, 2, 2); }
-    }, [1, 1]);
-    const mat = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+    const mat = kinded(new THREE.MeshLambertMaterial({ color: sand.base, side: THREE.DoubleSide }), 'sand');
     this.ribbon(-(LIMIT + 45), LIMIT + 45, 0.0, mat);
     // خط الشاطئ الفاتح
     const foam = new THREE.MeshBasicMaterial({ color: 0xbfeaf5, side: THREE.DoubleSide, transparent: true, opacity: 0.7 });
-    this.ribbon(LIMIT + 45, LIMIT + 49, -0.02, foam);
-    this.ribbon(-(LIMIT + 49), -(LIMIT + 45), -0.02, foam);
+    this.ribbon(LIMIT + 45, LIMIT + 48, -0.02, foam);
+    this.ribbon(-(LIMIT + 48), -(LIMIT + 45), -0.02, foam);
   }
 
   buildRoad() {
     const N = this.N, th = this.theme;
-    const roadTex = canvasTex(256, 256, (g, w, h) => {
-      g.fillStyle = th.road.base; g.fillRect(0, 0, w, h);
-      const r = rng(3);
-      for (let i = 0; i < 3000; i++) {
-        g.fillStyle = r() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.08)';
-        g.fillRect(r() * w, r() * h, 2, 2);
-      }
-      g.strokeStyle = 'rgba(30,20,10,0.3)'; g.lineWidth = 2;
-      for (let y = 0; y < h; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
-      for (let x = 0; x < w; x += 64) {
-        for (let y = 0; y < h; y += 64) {
-          const off = (y / 64) % 2 ? 32 : 0;
-          g.beginPath(); g.moveTo(x + off, y); g.lineTo(x + off, y + 64); g.stroke();
-        }
-      }
-      g.fillStyle = th.road.line;
-      g.fillRect(w / 2 - 3, 0, 6, h / 2);
-    });
-    roadTex.wrapS = roadTex.wrapT = THREE.RepeatWrapping;
-
+    const roadTex = roadTexture(th);
     const pos = [], uv = [], idx = [];
     let v = 0;
     const hw = ROAD_W / 2;
@@ -281,44 +228,96 @@ export class Track {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    this.group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: roadTex, side: THREE.DoubleSide })));
+    this.group.add(new THREE.Mesh(geo, tiered(kinded(new THREE.MeshStandardMaterial({ map: roadTex, roughness: th.scenery === 'souq' ? 0.55 : 0.82, metalness: 0, envMapIntensity: 0.55, side: THREE.DoubleSide }), 'road'), 'medium')));
 
-    // حواف ملونة
-    const c1 = new THREE.Color(th.curb[0]), c2 = new THREE.Color(th.curb[1]);
-    const curbMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    const cf = (i) => (Math.floor(i / 4) % 2 ? c1 : c2);
-    this.ribbon(-hw - 2.2, -hw, 0.06, curbMat, cf);
-    this.ribbon(hw, hw + 2.2, 0.06, curbMat, cf);
+    // حواف مخططة مرتفعة قليلاً، بحدود واضحة بين اللونين وآثار إطارات
+    const css = (c) => '#' + new THREE.Color(c).getHexString();
+    const curbTex = canvasTex(64, 128, (g, w, h) => {
+      g.fillStyle = css(th.curb[0]); g.fillRect(0, 0, w, h / 2);
+      g.fillStyle = css(th.curb[1]); g.fillRect(0, h / 2, w, h / 2);
+      const r = rng(8);
+      for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(20,15,10,${0.04 + r() * 0.1})`; g.fillRect(r() * w, r() * h, 3 + r() * 16, 1 + r() * 2); }
+      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, 0, w, 2); g.fillRect(0, h / 2, w, 2); g.fillRect(0, 0, 3, h); g.fillRect(w - 3, 0, 3, h);
+    });
+    curbTex.wrapS = curbTex.wrapT = THREE.RepeatWrapping;
+    const curbMat = kinded(new THREE.MeshLambertMaterial({ map: curbTex, side: THREE.DoubleSide }), 'road');
+    this.ribbon(-hw - 1.5, -hw, 0.16, curbMat, 0.04);
+    this.ribbon(hw, hw + 1.5, 0.04, curbMat, 0.16);
 
-    // جدران منخفضة على حدود الحلبة
-    const wallTex = canvasTex(256, 64, (g, w, h) => {
+    // جدران حجرية مجسّمة: وجه داخلي، وسطح علوي ملوّن، ووجه خارجي
+    const wallTex = canvasTex(512, 128, (g, w, h) => {
       g.fillStyle = th.wall.base; g.fillRect(0, 0, w, h);
-      g.strokeStyle = th.wall.line; g.lineWidth = 2;
-      for (let y = 0; y < h; y += 16) {
-        g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
-        for (let x = (y / 16) % 2 ? 16 : 0; x < w; x += 32) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 16); g.stroke(); }
+      const r = rng(6), bh = h / 4;
+      for (let q = 0; q < 4; q++) for (let x = q % 2 ? -32 : 0; x < w; x += 64) {
+        const l = r();
+        g.fillStyle = l > 0.5 ? `rgba(255,240,215,${(l - 0.5) * 0.4})` : `rgba(30,15,5,${(0.5 - l) * 0.5})`;
+        g.fillRect(x, q * bh, 64, bh);
+        g.fillStyle = 'rgba(255,245,225,.2)'; g.fillRect(x + 2, q * bh + 2, 60, 2);
+        g.fillStyle = 'rgba(15,8,2,.5)'; g.fillRect(x, q * bh + bh - 3, 64, 3); g.fillRect(x + 61, q * bh, 3, bh);
       }
-      g.fillStyle = th.wall.top; g.fillRect(0, 0, w, 6);
     });
     wallTex.wrapS = THREE.RepeatWrapping;
+    const wallMat = new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.DoubleSide });
+    const capMat = new THREE.MeshLambertMaterial({ color: th.wall.top, side: THREE.DoubleSide });
     for (const s of [-1, 1]) {
-      const wp = [], wu = [], wi = [];
-      let u = 0;
-      for (let i = 0; i <= N; i++) {
-        const k = i % N, p = this.points[k], r = this.rights[k];
-        if (i > 0) u += this.points[(i - 1) % N].distanceTo(p) / 16;
-        const x = p.x + r.x * (LIMIT + 1) * s, z = p.z + r.z * (LIMIT + 1) * s;
-        wp.push(x, 0, z, x, 1.8, z);
-        wu.push(u, 0, u, 1);
-        if (i < N) { const a = i * 2; wi.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      for (const off of [1, 2.1]) {
+        const wp = [], wu = [], wi = [];
+        let u = 0;
+        for (let i = 0; i <= N; i++) {
+          const k = i % N, p = this.points[k], r = this.rights[k];
+          if (i > 0) u += this.points[(i - 1) % N].distanceTo(p) / 11;
+          const x = p.x + r.x * (LIMIT + off) * s, z = p.z + r.z * (LIMIT + off) * s;
+          wp.push(x, 0, z, x, 1.7, z);
+          wu.push(u, 0, u, 1);
+          if (i < N) { const a = i * 2; wi.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+        }
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
+        wg.setAttribute('uv', new THREE.Float32BufferAttribute(wu, 2));
+        wg.setIndex(wi);
+        wg.computeVertexNormals();
+        this.group.add(new THREE.Mesh(wg, wallMat));
       }
-      const wg = new THREE.BufferGeometry();
-      wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
-      wg.setAttribute('uv', new THREE.Float32BufferAttribute(wu, 2));
-      wg.setIndex(wi);
-      wg.computeVertexNormals();
-      this.group.add(new THREE.Mesh(wg, new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.DoubleSide })));
+      this.ribbon((LIMIT + 0.8) * s, (LIMIT + 2.3) * s, 1.75, capMat);
     }
+  }
+
+  // أعلام ترفرف على جانبي خط الانطلاق، ومدرجات جمهور يشجّع
+  buildFestival() {
+    const cols = [0xd62828, 0xf2c14e, 0x1aa39a, 0xffffff, 0x3a86ff, 0xff70a6];
+    const pole = new THREE.MeshLambertMaterial({ color: 0x3b2a1a });
+    const flagGeo = new THREE.PlaneGeometry(3.4, 1.7, 8, 2); flagGeo.translate(1.7, 0, 0);
+    const flagMats = cols.map((c) => kinded(new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }), 'flag'));
+    let q = 0;
+    for (let i = -36; i <= 60; i += 8) {
+      const k = (i + this.N) % this.N, p = this.points[k], r = this.rights[k];
+      for (const s of [-1, 1]) {
+        const x = p.x + r.x * (LIMIT + 1.5) * s, z = p.z + r.z * (LIMIT + 1.5) * s;
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 8, 6), pole); m.position.set(x, 4, z); this.group.add(m);
+        const f = new THREE.Mesh(flagGeo, flagMats[q++ % cols.length]); f.position.set(x, 7, z); f.rotation.y = 0.6; this.group.add(f);
+      }
+    }
+    // الجمهور: جسم ورأس لكل مشجّع في عملية رسم واحدة لكل جزء
+    const rows = this.theme.scenery === 'souq' ? 2 : 4, spots = [], r0 = rng(77);
+    const stand = new THREE.MeshLambertMaterial({ color: 0x7a5a3c });
+    for (let i = -26; i <= 26; i++) {
+      const k = (i + this.N) % this.N, p = this.points[k], r = this.rights[k], t = this.tangents[k];
+      if (Math.abs(i) < 3) continue;
+      for (const s of [-1, 1]) for (let j = 0; j < rows; j++) {
+        const lat = (LIMIT + 3.6 + j * 1.5) * s, y = 1 + j * 0.75;
+        const bx = new THREE.Mesh(new THREE.BoxGeometry(1.5, y, 3.1), stand);
+        bx.position.set(p.x + r.x * lat, y / 2, p.z + r.z * lat); bx.rotation.y = Math.atan2(t.x, t.z); this.group.add(bx);
+        for (const o of [-0.8, 0.5]) if (r0() > 0.18) spots.push([p.x + r.x * lat + t.x * (o + r0() * 0.4), y, p.z + r.z * lat + t.z * (o + r0() * 0.4)]);
+      }
+    }
+    const body = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.34, 0.75, 2, 6), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), spots.length);
+    const head = new THREE.InstancedMesh(new THREE.SphereGeometry(0.27, 6, 5), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), spots.length);
+    const m4 = new THREE.Matrix4(), c = new THREE.Color(), wear = [0xffffff, 0xf5efe0, 0xffffff, 0x1b1b1b, 0xd62828, 0x3a86ff, 0xf2c14e, 0x7b2cbf, 0x2a9d8f], skins = [0xc68642, 0xa86b3c, 0xe0ac69, 0x8d5524, 0xffffff];
+    spots.forEach((a, i) => {
+      m4.makeTranslation(a[0], a[1] + 0.7, a[2]); body.setMatrixAt(i, m4); body.setColorAt(i, c.set(wear[Math.floor(r0() * wear.length)]));
+      m4.makeTranslation(a[0], a[1] + 1.55, a[2]); head.setMatrixAt(i, m4); head.setColorAt(i, c.set(skins[Math.floor(r0() * skins.length)]));
+    });
+    for (const m of [body, head]) { m.userData.keep = true; m.userData.noShadow = true; m.computeBoundingSphere(); this.group.add(m); }
   }
 
   buildStartGate() {
@@ -403,7 +402,7 @@ export class Track {
     for (let x = -200; x <= 200; x += 20) for (let z = -150; z <= 250; z += 20) { const d = this.distToRoad(x, z); if (d > od && d < 120) { od = d; ox = x; oz = z; } }
     const orad = Math.min(30, od - LIMIT - 8);
     if (orad > 10) {
-      const oasis = new THREE.Mesh(new THREE.CircleGeometry(orad, 32), new THREE.MeshLambertMaterial({ color: 0x2bb3c0, emissive: 0x062a33 }));
+      const oasis = new THREE.Mesh(new THREE.CircleGeometry(orad, 32), waterMat(0x1f9fb0));
       oasis.rotation.x = -Math.PI / 2; oasis.position.set(ox, 0.05, oz); this.group.add(oasis);
       const shore = new THREE.Mesh(new THREE.RingGeometry(orad, orad + 6, 32), new THREE.MeshLambertMaterial({ color: 0x9cbf5a }));
       shore.rotation.x = -Math.PI / 2; shore.position.set(ox, 0.04, oz); this.group.add(shore);
@@ -428,7 +427,7 @@ export class Track {
 
   sceneryMountain() {
     const b = this.b, r = b.r;
-    const greys = [new THREE.MeshLambertMaterial({ color: 0x7d7a72, flatShading: true }), new THREE.MeshLambertMaterial({ color: 0x6a6f68, flatShading: true }), new THREE.MeshLambertMaterial({ color: 0x8f8778, flatShading: true })];
+    const greys = [kinded(new THREE.MeshLambertMaterial({ color: 0x7d7a72 }), 'rock'), kinded(new THREE.MeshLambertMaterial({ color: 0x6a6f68 }), 'rock'), kinded(new THREE.MeshLambertMaterial({ color: 0x8f8778 }), 'rock')];
     for (let k = 0; k < 30; k++) { const pt = this.place(LIMIT + 35, LIMIT + 130); if (pt) b.mesa(pt[0], pt[1], 16 + r() * 26, 40 + r() * 80, greys[k % 3]); }
     for (let k = 0; k < 45; k++) { const pt = this.place(LIMIT + 3, LIMIT + 40); if (pt) b.rock(pt[0], pt[1], 1.5 + r() * 3.5, greys[k % 3]); }
     // بساتين نخيل وقرى طينية بأبراج مراقبة
@@ -493,7 +492,7 @@ export class Track {
     }
     for (let k = 0; k < 5; k++) { const a = r() * 6; b.dhow(60 + Math.cos(a) * 60, 40 + Math.sin(a) * 60, r() * 6); }
     // أبراج المدينة في الأفق
-    const glass = [new THREE.MeshLambertMaterial({ color: 0x9fc9e0, emissive: 0x0a2030 }), new THREE.MeshLambertMaterial({ color: 0xd8e4ec }), new THREE.MeshLambertMaterial({ color: 0x6f9fc0 })];
+    const glass = [kinded(new THREE.MeshLambertMaterial({ color: 0x9fc9e0, emissive: 0x0a2030 }), 'glass'), kinded(new THREE.MeshLambertMaterial({ color: 0xd8e4ec }), 'glass'), kinded(new THREE.MeshLambertMaterial({ color: 0x6f9fc0 }), 'glass')];
     for (let k = 0; k < 30; k++) {
       const x = 420 + r() * 260, z = -250 + r() * 500;
       b.tower(x, z, 40 + r() * 120, 12 + r() * 14, glass[k % 3]);
@@ -506,7 +505,7 @@ export class Track {
 
   sceneryCanyon() {
     const b = this.b, r = b.r;
-    const reds = [new THREE.MeshLambertMaterial({ color: 0xb4502a, flatShading: true }), new THREE.MeshLambertMaterial({ color: 0x9c4024, flatShading: true }), new THREE.MeshLambertMaterial({ color: 0xc8683a, flatShading: true })];
+    const reds = [kinded(new THREE.MeshLambertMaterial({ color: 0xb4502a }), 'rock'), kinded(new THREE.MeshLambertMaterial({ color: 0x9c4024 }), 'rock'), kinded(new THREE.MeshLambertMaterial({ color: 0xc8683a }), 'rock')];
     for (let k = 0; k < 34; k++) {
       const pt = this.place(LIMIT + 30, LIMIT + 120);
       if (pt) b.mesa(pt[0], pt[1], 14 + r() * 22, 30 + r() * 60, reds[k % 3]);
@@ -556,4 +555,49 @@ export function padTexture() {
     }
     g.strokeStyle = '#f2c14e'; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
   });
+}
+
+// طريق أسفلتي: خطوط، ومسارات إطارات داكنة، وشقوق مرمّمة، ورمل زاحف من الجانبين (وفي السوق حجارة مرصوفة)
+function roadTexture(th) {
+  const t = canvasTex(1024, 1024, (g, w, h) => {
+    const r = rng(3), souq = th.scenery === 'souq';
+    g.fillStyle = th.road.base; g.fillRect(0, 0, w, h);
+    if (souq) {
+      const n = 26, s = w / n;
+      for (let y = 0; y < n; y++) for (let x = -1; x < n; x++) {
+        const ox = x * s + (y % 2) * s / 2, l = r();
+        g.fillStyle = l > 0.5 ? `rgba(255,235,205,${(l - 0.5) * 0.36})` : `rgba(10,5,0,${(0.5 - l) * 0.5})`;
+        g.fillRect(ox, y * s, s, s);
+        g.fillStyle = 'rgba(255,245,225,.13)'; g.fillRect(ox + 3, y * s + 3, s - 6, 2);
+        g.fillStyle = 'rgba(8,4,0,.6)'; g.fillRect(ox, y * s, s, 3); g.fillRect(ox, y * s, 3, s);
+      }
+    } else {
+      for (let i = 0; i < 26000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(255,250,240,.07)' : 'rgba(0,0,0,.11)'; g.fillRect(r() * w, r() * h, 1 + r() * 2.5, 1 + r() * 2.5); }
+      // شقوق مرمّمة بالقار
+      g.lineCap = 'round'; g.strokeStyle = 'rgba(12,10,8,.5)';
+      for (let q = 0; q < 7; q++) {
+        let x = 80 + r() * (w - 160), y = 60 + r() * (h - 320); g.lineWidth = 2 + r() * 3; g.beginPath(); g.moveTo(x, y);
+        for (let k = 0; k < 9; k++) { x += (r() - 0.5) * 70; y += r() * 26; g.lineTo(x, y); } g.stroke();
+      }
+    }
+    // مسارات الإطارات
+    for (const c of [0.2, 0.36, 0.64, 0.8]) {
+      const lg = g.createLinearGradient((c - 0.05) * w, 0, (c + 0.05) * w, 0);
+      lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(0.5, 'rgba(0,0,0,.2)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = lg; g.fillRect((c - 0.05) * w, 0, 0.1 * w, h);
+    }
+    // الخطوط: متقطع في الوسط ومتصل على الجانبين، مع تآكل
+    g.fillStyle = th.road.line;
+    if (!souq) { g.fillRect(w * 0.035, 0, 9, h); g.fillRect(w * 0.965 - 9, 0, 9, h); }
+    for (const y of [0, h / 2]) g.fillRect(w / 2 - 6, y, 12, h * 0.27);
+    g.fillStyle = th.road.base; g.globalAlpha = 0.6;
+    for (let i = 0; i < 900; i++) { const x = [w * 0.035, w * 0.965 - 9, w / 2 - 6][i % 3]; g.fillRect(x + r() * 12, r() * h, 1 + r() * 4, 1 + r() * 6); }
+    g.globalAlpha = 1;
+    // رمل متجمّع عند الحافتين
+    g.fillStyle = th.ground.base;
+    for (let i = 0; i < 9000; i++) { const e = Math.pow(r(), 3) * 0.13 * w; g.globalAlpha = 0.1 + r() * 0.35; const x = r() > 0.5 ? e : w - e; g.fillRect(x, r() * h, 1 + r() * 4, 1 + r() * 3); }
+    g.globalAlpha = 1;
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return t;
 }

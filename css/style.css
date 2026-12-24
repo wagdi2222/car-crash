@@ -108,9 +108,9 @@ kbd { display: inline-block; min-width: 24px; text-align: center; padding: 0 6px
 .drift.lvl1 .bar { background: #4cc9f0; }
 .drift.lvl2 .bar { background: #ff9f1c; }
 .drift.lvl3 .bar { background: #c77dff; box-shadow: 0 0 12px #c77dff; }
-.msg { position: absolute; top: 34%; left: 0; right: 0; text-align: center; font-family: Lalezar, Cairo, sans-serif; font-size: clamp(42px, 10vw, 96px); color: #fff; text-shadow: 0 4px 0 #6b3a05, 0 8px 24px rgba(0, 0, 0, .6); opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s cubic-bezier(.2, 1.6, .4, 1); }
+.msg { position: absolute; top: 17%; left: 0; right: 0; text-align: center; font-family: Lalezar, Cairo, sans-serif; font-size: clamp(34px, 7vw, 70px); color: #fff; text-shadow: 0 4px 0 #6b3a05, 0 8px 24px rgba(0, 0, 0, .6); opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s cubic-bezier(.2, 1.6, .4, 1); }
 .msg.show { opacity: 1; transform: scale(1); }
-.msg.m-count { color: var(--gold); font-size: clamp(80px, 18vw, 160px); }
+.msg.m-count { color: var(--gold); font-size: clamp(80px, 16vw, 140px); }
 .msg.m-go { color: #7ff7e8; }
 .msg.m-hit { color: #ff6b4a; }
 .msg.m-item, .msg.m-lap { color: var(--gold); }
@@ -119,7 +119,7 @@ kbd { display: inline-block; min-width: 24px; text-align: center; padding: 0 6px
 .stormfx { position: absolute; top: 0; right: 0; bottom: 0; left: 0; opacity: 0; transition: opacity .6s; background: radial-gradient(ellipse at center, rgba(217, 163, 95, .35), rgba(170, 110, 50, .85)), repeating-linear-gradient(100deg, rgba(255, 220, 160, .15) 0 2px, transparent 2px 18px); background-size: 100% 100%, 300px 300px; animation: sand 0.4s linear infinite; }
 .stormfx.show { opacity: 1; }
 @keyframes sand { to { background-position: 0 0, -300px 60px; } }
-.boostfx { position: absolute; top: 0; right: 0; bottom: 0; left: 0; opacity: 0; transition: opacity .2s; background: radial-gradient(ellipse at center, transparent 55%, rgba(127, 247, 232, .25) 80%, rgba(242, 193, 78, .35)); }
+.boostfx { position: absolute; top: 0; right: 0; bottom: 0; left: 0; opacity: 0; transition: opacity .2s; background: radial-gradient(ellipse at center, transparent 55%, rgba(127, 247, 232, .12) 80%, rgba(242, 193, 78, .2)); }
 .boostfx.show { opacity: 1; }
 .iconbtn { position: fixed; z-index: 6; pointer-events: auto; width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--gold); background: rgba(30, 12, 40, .7); color: #fff; font-size: 18px; cursor: pointer; }
 .mute { bottom: 14px; right: 14px; }

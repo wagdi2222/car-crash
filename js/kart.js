@@ -1,5 +1,7 @@
 // السيارات: الشكل والفيزياء
 import * as THREE from '../lib/three.module.min.js';
+import { mergeStatic } from './scenery.js';
+import { glowTexture } from './gfx.js';
 
 // st = [السرعة، التسارع، التحكم] من ١ إلى ٥
 export const CHARS = [
@@ -21,7 +23,7 @@ const ACC = 26, BRAKE = 55, REV = -14;
 export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32, CARPET: 64, STORM: 128, FIN: 256, AIR: 512, OUT: 1024, CLOAK: 2048, AMULET: 4096, INV: 8192 };
 
 // هل الظلال الحقيقية مفعّلة؟ (تُضبط من إعداد الجودة)
-export const KART_GFX = { realShadows: false };
+export const KART_GFX = { realShadows: false, night: false };
 // معامل سرعة المباراة (سرعة اللعبة × إبطاء إضافي في المعارك)، تضبطه اللعبة عند البدء
 export const KART_TUNE = { speed: 1 };
 export const TEAMS = [
@@ -58,16 +60,39 @@ function bodyGeometry() {
   geo.rotateY(-Math.PI / 2);
   return geo;
 }
-let BODY_GEO = null;
+let BODY_GEO = null, TIRE_GEO = null, SHADOW_TEX = null;
+// إطار عريض بمداس محزّز
+function tireGeometry() {
+  const p = [[0.33, -0.2], [0.42, -0.25], [0.54, -0.24], [0.6, -0.17], [0.615, -0.06], [0.58, -0.05], [0.58, 0.05], [0.615, 0.06], [0.6, 0.17], [0.54, 0.24], [0.42, 0.25], [0.33, 0.2]];
+  const g = new THREE.LatheGeometry(p.map((q) => new THREE.Vector2(q[0], q[1])), 28);
+  const a = g.attributes.position;
+  for (let i = 0; i < a.count; i++) { // نتوءات المداس
+    const x = a.getX(i), z = a.getZ(i), r = Math.hypot(x, z);
+    if (r > 0.59) { const k = Math.floor(i / p.length) % 2 ? 0.955 : 1.02; a.setX(i, x * k); a.setZ(i, z * k); }
+  }
+  g.computeVertexNormals(); g.rotateZ(Math.PI / 2);
+  return g;
+}
+// ظل ناعم تحت السيارة
+function shadowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 4, 32, 32, 32);
+  r.addColorStop(0, 'rgba(0,0,0,1)'); r.addColorStop(0.55, 'rgba(0,0,0,.75)'); r.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
 
 function buildModel(ch) {
   const g = new THREE.Group();
   const body = new THREE.Group();
   g.add(body);
-  const paint = STD(ch.color, { roughness: 0.28, metalness: 0.35 });
+  const paint = STD(ch.color, { roughness: 0.2, metalness: 0.3, envMapIntensity: 1.25 });
+  const carbon = STD(0x15161a, { roughness: 0.42, metalness: 0.35 });
+  const rubber = STD(0x131313, { roughness: 0.92 });
+  const glow = new THREE.MeshBasicMaterial({ color: 0x1a0d08 });
   const trim = STD(ch.trim, { roughness: 0.3, metalness: 0.8 });
   const dark = STD(0x1b1b1b, { roughness: 0.85 });
-  const chrome = STD(0xdddddd, { roughness: 0.2, metalness: 1 });
+  const chrome = STD(0xb9bcc2, { roughness: 0.24, metalness: 1 });
   const skin = STD(ch.skin || 0xc68642, { roughness: 0.7 });
   const cloth = ch.wear === 'shemagh' ? STD(0xffffff, { map: checkerTex('#ffffff', '#c1121f'), roughness: 0.9 }) : STD(ch.cloth, { roughness: 0.9 });
   const shirt = STD(ch.shirt || 0xf5f0e6, { roughness: 0.9 });
@@ -82,30 +107,62 @@ function buildModel(ch) {
     add(new THREE.BoxGeometry(0.08, 0.12, 1.9), trim, s * 1.43, 0.55, 0.1);
   }
   // الجناح الأمامي
-  add(new THREE.BoxGeometry(2.7, 0.08, 0.55), trim, 0, 0.32, 3.0);
-  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.08, 0.35, 0.6), dark, s * 1.35, 0.42, 3.0);
-  // الجناح الخلفي
-  const wing = add(new THREE.BoxGeometry(2.5, 0.1, 0.75), trim, 0, 1.78, -1.75);
-  wing.rotation.x = -0.12;
+  add(new THREE.BoxGeometry(2.7, 0.08, 0.6), carbon, 0, 0.3, 3.0);
+  add(new THREE.BoxGeometry(2.5, 0.06, 0.28), trim, 0, 0.44, 2.86).rotation.x = -0.25;
+  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.07, 0.4, 0.75), paint, s * 1.36, 0.44, 2.95);
+  // خطوط السباق على الغطاء
   for (const s of [-1, 1]) {
-    add(new THREE.BoxGeometry(0.08, 0.6, 0.9), paint, s * 1.25, 1.62, -1.75);
-    add(new THREE.BoxGeometry(0.1, 0.75, 0.18), dark, s * 0.6, 1.3, -1.7);
+    const st = add(new THREE.BoxGeometry(0.2, 0.03, 1.35), trim, s * 0.32, 0.985, 2.22); st.rotation.x = 0.285;
   }
-  // المحرك والعوادم
-  add(new THREE.CylinderGeometry(0.45, 0.5, 0.6, 12), chrome, 0, 1.05, -1.55);
+  // أرضية وجوانب من ألياف الكربون
+  add(new THREE.BoxGeometry(2.15, 0.1, 4.3), carbon, 0, 0.24, 0.35);
   for (const s of [-1, 1]) {
-    const ex = add(new THREE.CylinderGeometry(0.13, 0.18, 0.7, 10), chrome, s * 0.45, 0.8, -2.05);
-    ex.rotation.x = Math.PI / 2 + 0.25;
+    const inlet = add(new THREE.BoxGeometry(0.34, 0.3, 0.16), carbon, s * 1.12, 0.56, 1.2); inlet.rotation.x = 0.2;
+  }
+  // الجناح الخلفي: شفرتان وحوامل
+  const wing = add(new THREE.BoxGeometry(2.5, 0.08, 0.62), trim, 0, 1.9, -1.8); wing.rotation.x = -0.16;
+  const wing2 = add(new THREE.BoxGeometry(2.5, 0.07, 0.34), paint, 0, 2.06, -2.08); wing2.rotation.x = -0.5;
+  for (const s of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.07, 0.62, 0.95), paint, s * 1.27, 1.86, -1.88);
+    const sup = add(new THREE.BoxGeometry(0.08, 0.95, 0.24), carbon, s * 0.55, 1.42, -1.72); sup.rotation.x = 0.14;
+  }
+  // المحرك الظاهر: كتلة وأغطية وأنابيب سحب
+  add(new THREE.BoxGeometry(0.85, 0.42, 0.75), carbon, 0, 1.14, -1.5);
+  for (const s of [-1, 1]) {
+    const v = add(new THREE.BoxGeometry(0.28, 0.2, 0.7), chrome, s * 0.3, 1.38, -1.5); v.rotation.z = -s * 0.5;
+    for (let k = 0; k < 3; k++) add(new THREE.CylinderGeometry(0.06, 0.09, 0.2, 8), chrome, s * 0.13, 1.5, -1.28 - k * 0.22);
+  }
+  // الخلفية: لوحة داكنة وشبك تهوية وناشر هواء
+  add(new THREE.BoxGeometry(1.62, 0.46, 0.08), carbon, 0, 0.72, -2.06);
+  for (let k = 0; k < 3; k++) add(new THREE.BoxGeometry(0.62, 0.035, 0.05), chrome, 0, 0.64 + k * 0.09, -2.12);
+  const diff = add(new THREE.BoxGeometry(1.7, 0.06, 0.6), carbon, 0, 0.3, -2.1); diff.rotation.x = 0.35;
+  for (const x of [-0.75, -0.38, 0, 0.38, 0.75]) add(new THREE.BoxGeometry(0.04, 0.24, 0.5), carbon, x, 0.32, -2.12);
+  // عوادم مزدوجة مجوّفة
+  for (const s of [-1, 1]) {
+    const ex = add(new THREE.CylinderGeometry(0.17, 0.14, 0.7, 14, 1, true), chrome, s * 0.4, 0.5, -2.2); ex.rotation.x = Math.PI / 2 + 0.12;
+    const ring = add(new THREE.TorusGeometry(0.165, 0.028, 6, 16), chrome, s * 0.4, 0.542, -2.545); ring.rotation.x = 0.12;
+    const inn = add(new THREE.CircleGeometry(0.15, 14), glow, s * 0.4, 0.53, -2.46); inn.rotation.y = Math.PI;
   }
   // أضواء أمامية وخلفية (تتوهج مع تأثير الإضاءة)
-  const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c0).multiplyScalar(2.5) });
-  const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2a2a).multiplyScalar(2) });
+  const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c0).multiplyScalar(2.2) });
+  const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1a14).multiplyScalar(0.9) });
   for (const s of [-1, 1]) {
-    add(new THREE.SphereGeometry(0.13, 10, 8), head, s * 0.55, 0.62, 2.95);
-    add(new THREE.BoxGeometry(0.35, 0.12, 0.05), tail, s * 0.55, 0.85, -2.08);
+    const hs = add(new THREE.SphereGeometry(0.16, 12, 8), chrome, s * 0.55, 0.64, 2.86); hs.scale.z = 0.7;
+    add(new THREE.SphereGeometry(0.115, 10, 8), head, s * 0.55, 0.64, 2.94);
+    add(new THREE.BoxGeometry(0.42, 0.1, 0.05), tail, s * 0.56, 0.86, -2.11);
+    add(new THREE.BoxGeometry(0.1, 0.2, 0.05), tail, s * 0.72, 0.78, -2.11);
+  }
+  // قوس حماية ومرآتان وأذرع تعليق
+  const hoop = add(new THREE.TorusGeometry(0.5, 0.055, 8, 18, Math.PI), chrome, 0, 1.55, -1.06); hoop.scale.y = 1.5;
+  for (const s of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.26, 0.16, 0.1), paint, s * 0.98, 1.2, 0.62);
+    add(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 5), carbon, s * 0.85, 1.06, 0.6);
+    for (const [z, y] of [[2.12, 0.42], [1.85, 0.42], [1.98, 0.68], [-1.1, 0.5], [-1.42, 0.5]]) {
+      const arm = add(new THREE.CylinderGeometry(0.04, 0.04, 0.62, 5), chrome, s * 0.95, y, z); arm.rotation.z = Math.PI / 2;
+    }
   }
   // نجمة على المقدمة
-  const star = add(new THREE.OctahedronGeometry(0.32, 0), trim, 0, 0.98, 1.75);
+  const star = add(new THREE.OctahedronGeometry(0.32, 0), trim, 0, 1.07, 1.45);
   star.scale.set(1, 0.35, 1);
   // المقعد
   add(new THREE.BoxGeometry(1.1, 0.9, 0.25), dark, 0, 1.2, -0.95);
@@ -127,10 +184,11 @@ function buildModel(ch) {
   }
   add(new THREE.SphereGeometry(0.07, 6, 6), skin, 0, hy - 0.05, hz + 0.42);
   if (ch.wear === 'ghutra' || ch.wear === 'shemagh') {
-    add(new THREE.SphereGeometry(0.5, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), cloth, 0, hy + 0.02, hz - 0.02);
-    const drape = add(new THREE.CylinderGeometry(0.5, 0.78, 0.95, 14, 1, true, Math.PI * 0.35, Math.PI * 1.3), cloth, 0, hy - 0.38, hz - 0.05);
-    drape.rotation.y = Math.PI; drape.material = cloth.clone(); drape.material.side = THREE.DoubleSide;
-    const agal = add(new THREE.TorusGeometry(0.42, 0.07, 8, 20), dark, 0, hy + 0.3, hz - 0.02);
+    // الغطاء مزاح للخلف فيبقى الوجه مكشوفاً
+    add(new THREE.SphereGeometry(0.5, 20, 14), cloth, 0, hy + 0.05, hz - 0.17);
+    const drape = add(new THREE.CylinderGeometry(0.5, 0.78, 0.95, 14, 1, true, Math.PI * 0.35, Math.PI * 1.3), cloth, 0, hy - 0.42, hz - 0.14);
+    drape.material = cloth.clone(); drape.material.side = THREE.DoubleSide;
+    const agal = add(new THREE.TorusGeometry(0.42, 0.07, 8, 20), dark, 0, hy + 0.32, hz - 0.15);
     agal.rotation.x = Math.PI / 2;
   } else if (ch.wear === 'turban') {
     for (let k = 0; k < 3; k++) {
@@ -153,14 +211,14 @@ function buildModel(ch) {
     for (const s of [-1, 1]) { const e = add(new THREE.TorusGeometry(0.09, 0.025, 6, 12), trim, s * 0.42, hy - 0.15, hz); e.rotation.y = Math.PI / 2; }
   } else {
     // حجاب (ومع تاج لياسمين)
-    const hij = add(new THREE.SphereGeometry(0.5, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), cloth, 0, hy - 0.02, hz - 0.05);
-    hij.rotation.x = -0.25;
-    const back = add(new THREE.CylinderGeometry(0.48, 0.64, 0.82, 14, 1, true, Math.PI * 0.4, Math.PI * 1.2), cloth, 0, hy - 0.42, hz - 0.08);
-    back.rotation.y = Math.PI; back.material = cloth.clone(); back.material.side = THREE.DoubleSide;
+    const hij = add(new THREE.SphereGeometry(0.5, 20, 14), cloth, 0, hy + 0.03, hz - 0.17);
+    hij.scale.y = 1.04;
+    const back = add(new THREE.CylinderGeometry(0.48, 0.64, 0.82, 14, 1, true, Math.PI * 0.4, Math.PI * 1.2), cloth, 0, hy - 0.44, hz - 0.14);
+    back.material = cloth.clone(); back.material.side = THREE.DoubleSide;
     if (ch.wear === 'tiara') {
-      const crown = add(new THREE.TorusGeometry(0.4, 0.05, 6, 20), trim, 0, hy + 0.32, hz - 0.05);
+      const crown = add(new THREE.TorusGeometry(0.4, 0.05, 6, 20), trim, 0, hy + 0.36, hz - 0.12);
       crown.rotation.x = Math.PI / 2 - 0.3;
-      add(new THREE.OctahedronGeometry(0.11, 0), new THREE.MeshBasicMaterial({ color: 0xff4d8d }), 0, hy + 0.42, hz + 0.32);
+      add(new THREE.OctahedronGeometry(0.11, 0), new THREE.MeshBasicMaterial({ color: 0xff4d8d }), 0, hy + 0.5, hz + 0.24);
     }
   }
   // المقود
@@ -169,16 +227,20 @@ function buildModel(ch) {
 
   // العجلات
   const wheels = [];
-  const tireGeo = new THREE.TorusGeometry(0.4, 0.2, 10, 22);
-  const rimGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.32, 12);
-  const capGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.36, 8);
+  TIRE_GEO = TIRE_GEO || tireGeometry();
+  const hub = new THREE.CylinderGeometry(0.1, 0.12, 0.5, 10), lip = new THREE.TorusGeometry(0.335, 0.032, 4, 16), disc = new THREE.CylinderGeometry(0.24, 0.24, 0.05, 18), spoke = new THREE.BoxGeometry(0.05, 0.3, 0.085);
   for (const [x, z, s] of [[-1.3, 2.0, 0.85], [1.3, 2.0, 0.85], [-1.38, -1.25, 1.05], [1.38, -1.25, 1.05]]) {
     const w = new THREE.Group();
     const spin = new THREE.Group();
-    const tire = new THREE.Mesh(tireGeo, dark); tire.rotation.y = Math.PI / 2;
-    const rim = new THREE.Mesh(rimGeo, trim); rim.rotation.z = Math.PI / 2;
-    const cap = new THREE.Mesh(capGeo, chrome); cap.rotation.z = Math.PI / 2;
-    spin.add(tire, rim, cap);
+    // إطار وجنط بخمسة أضلاع وقرص مكابح ظاهر من الجهتين
+    const put = (geo, mat) => { const m = new THREE.Mesh(geo, mat); spin.add(m); return m; };
+    put(TIRE_GEO, rubber);
+    put(hub, chrome).rotation.z = Math.PI / 2;
+    put(disc, carbon).rotation.z = Math.PI / 2;
+    for (const o of [-0.2, 0.2]) {
+      const l = put(lip, chrome); l.rotation.y = Math.PI / 2; l.position.x = o;
+      for (let k = 0; k < 5; k++) { const q = put(spoke, trim), a = k / 5 * Math.PI * 2; q.position.set(o * 0.95, Math.cos(a) * 0.2, Math.sin(a) * 0.2); q.rotation.x = a; }
+    }
     w.add(spin);
     w.position.set(x, 0.6 * s, z);
     w.scale.setScalar(s);
@@ -203,7 +265,16 @@ function buildModel(ch) {
   g.add(carpet);
 
   // درع الصحراء
-  const shield = new THREE.Mesh(new THREE.SphereGeometry(2.7, 24, 16), new THREE.MeshBasicMaterial({ color: 0x5ce1e6, transparent: true, opacity: 0.25, depthWrite: false }));
+  const shield = new THREE.Mesh(new THREE.SphereGeometry(2.7, 24, 16), new THREE.ShaderMaterial({
+    // درع طاقة: شفاف في الوسط ومضيء عند الحافة مع خطوط متحركة
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { t: { value: 0 }, c: { value: new THREE.Color(0x35c8e0) } },
+    vertexShader: 'varying vec3 vN, vV, vP; void main(){ vP = position; vec4 mv = modelViewMatrix * vec4( position, 1. ); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: `varying vec3 vN, vV, vP; uniform float t; uniform vec3 c;
+      void main(){ float f = 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) );
+        vec2 q = vec2( atan( vP.z, vP.x ) * 5.0, vP.y * 2.6 ); vec2 g = abs( fract( vec2( q.x + 0.5 * floor( q.y ), q.y ) ) - 0.5 );
+        float line = smoothstep( 0.44, 0.5, max( g.x, g.y ) ), band = pow( 0.5 + 0.5 * sin( vP.y * 3.0 - t * 5.0 ), 6.0 );
+        gl_FragColor = vec4( c * ( pow( f, 3.0 ) * 1.1 + line * ( 0.06 + band * 0.22 ) ), 1.0 ); }`,
+  }));
   shield.position.y = 1.1;
   shield.visible = false;
   g.add(shield);
@@ -231,18 +302,26 @@ function buildModel(ch) {
   amulet.visible = false;
   g.add(amulet);
 
-  g.traverse((o) => { if (o.isMesh && o.material && !o.material.isMeshBasicMaterial) { o.castShadow = true; } });
+  g.traverse((o) => { if (o.isMesh && o.material && o.material !== chrome && (o.material.isMeshStandardMaterial || o.material.isMeshLambertMaterial)) { o.castShadow = true; } });
+  // دمج القطع ذات المادة نفسها: سيارة مفصّلة بعدد قليل من عمليات الرسم
+  mergeStatic(body);
+  for (const w of wheels) mergeStatic(w.children[0]);
 
-  // ظل دائري بسيط (حين تكون الظلال الحقيقية مطفأة)
-  const sh = new THREE.Mesh(new THREE.CircleGeometry(1.9, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
+  // ظل تلامس ناعم تحت السيارة
+  SHADOW_TEX = SHADOW_TEX || shadowTexture();
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 6.6), new THREE.MeshBasicMaterial({ map: SHADOW_TEX, transparent: true, opacity: 0.5, depthWrite: false }));
   sh.rotation.x = -Math.PI / 2;
-  sh.scale.set(1, 1.5, 1);
+  sh.rotation.order = 'YXZ';
+  // ضوء المصابيح على الطريق ليلاً
+  const beam = new THREE.Mesh(new THREE.PlaneGeometry(9, 17), new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xffe2a8, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+  beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.16, 10); beam.visible = false;
+  g.add(beam);
 
   // جمع المواد لتأثير عباءة الإخفاء
   const mats = new Set();
   body.traverse((o) => { if (o.isMesh) mats.add(o.material); });
   g.children.forEach((c) => { if (wheels.includes(c)) c.traverse((o) => { if (o.isMesh) mats.add(o.material); }); });
-  return { g, body, wheels, carpet, shield, orbit, amulet, shadow: sh, paint, mats: [...mats] };
+  return { g, body, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, mats: [...mats] };
 }
 
 function nameSprite(text, color) {
@@ -267,7 +346,7 @@ export class Kart {
     const ch = CHARS[this.char];
     this.color = ch.color;
     const m = buildModel(ch);
-    Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, paint: m.paint, mats: m.mats });
+    Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, glowMat: m.glow, paint: m.paint, mats: m.mats });
     this.st = ch.st;
     scene.add(this.mesh); scene.add(this.shadow);
     if (!owned || bot) { this.label = nameSprite(name, 0xffffff); this.mesh.add(this.label); }
@@ -512,15 +591,29 @@ export class Kart {
       const back = this.pos.clone().addScaledVector(f, -1.6);
       if (this.drifting && grounded) {
         const col = [0xffffff, 0x4cc9f0, 0xff9f1c, 0xc77dff][this.driftLvl];
-        for (const s of [-1, 1]) fx.spark(back.clone().addScaledVector(this.right, s * 1.2).setY(0.3), col);
+        for (const s of [-1, 1]) fx.spark(back.clone().addScaledVector(this.right, s * 1.2).setY(0.3), col, f);
       }
       if (this.offroad && Math.abs(this.speed) > 10 && grounded && Math.random() < 0.6) fx.dust(back.clone().setY(0.4));
-      if (this.boostT > 0) fx.flame(back.clone().setY(0.8), f);
+      this.trackFx(fx, f, this.y < 0.2);
+      if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, -2.5).addScaledVector(this.right, s * 0.4).setY(this.y + 0.55), f);
       if (this.carpetT > 0 && Math.random() < 0.5) fx.sparkle(this.pos.clone().setY(0.4));
       if (this.genieT > 0) fx.sparkle(this.pos.clone().setY(1 + Math.random() * 2));
     }
     this.syncMesh(dt, this.steerS);
     return ev;
+  }
+
+  // آثار الإطارات ودخانها عند الانجراف والفرملة القوية
+  trackFx(fx, f, grounded) {
+    const hard = grounded && Math.abs(this.speed) > 6 && (this.drifting || this.spinT > 0 || (this.accelVis || 0) < -16);
+    if (hard && fx.skid) {
+      const rt = this.right;
+      for (const s of [-1, 1]) {
+        const x = this.pos.x - f.x * 1.25 + rt.x * 1.38 * s, z = this.pos.z - f.z * 1.25 + rt.z * 1.38 * s;
+        fx.skid(this.id + (s > 0 ? 'r' : 'l'), x, z, rt.x, rt.z, this.offroad);
+        if (!this.offroad && Math.random() < 0.45) fx.smoke(x, 0.35, z, f);
+      }
+    } else if (fx.skid) fx.skidEnd(this.id);
   }
 
   // تحديث سيارة لاعب آخر من الشبكة (استيفاء)
@@ -552,7 +645,8 @@ export class Kart {
       const f = this.fwd;
       const back = this.pos.clone().addScaledVector(f, -1.6);
       if (this.drifting) for (const s of [-1, 1]) fx.spark(back.clone().addScaledVector(this.right, s * 1.2).setY(0.3), 0xffffff);
-      if (this.boostT > 0) fx.flame(back.clone().setY(0.8), f);
+      this.trackFx(fx, f, this.y < 0.2);
+      if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, -2.5).addScaledVector(this.right, s * 0.4).setY(this.y + 0.55), f);
       if (this.genieT > 0) fx.sparkle(this.pos.clone().setY(1 + Math.random() * 2));
     }
     this.syncMesh(dt, this.drifting ? this.driftDir : 0);
@@ -583,7 +677,7 @@ export class Kart {
       a.needsUpdate = true;
     }
     this.shieldMesh.visible = this.shieldT > 0;
-    this.shieldMesh.material.opacity = 0.22 + Math.sin(performance.now() / 120) * 0.06;
+    if (this.shieldMesh.visible) this.shieldMesh.material.uniforms.t.value = performance.now() / 1000 % 1000;
     const now = performance.now();
     if (this.genieT > 0) this.paint.emissive.setHex(Math.sin(now / 70) > 0 ? 0x7a5a00 : 0x2a0a4a);
     else this.paint.emissive.setHex(0x000000);
@@ -603,13 +697,27 @@ export class Kart {
       for (const m of this.mats) { m.transparent = vis < 1; m.opacity = vis; m.depthWrite = vis === 1; m.needsUpdate = true; }
       if (this.label) this.label.visible = vis === 1;
     }
-    this.shadow.visible = !KART_GFX.realShadows && this.mesh.visible && vis === 1;
-    this.shadow.position.set(this.pos.x, 0.1, this.pos.z);
-    this.shadow.rotation.z = this.heading;
-    this.shadow.material.opacity = 0.3 / (1 + (this.y + lift) * 0.5);
+    this.shadow.visible = this.mesh.visible && vis === 1;
+    this.shadow.position.set(this.pos.x, 0.07, this.pos.z);
+    this.shadow.rotation.y = this.mesh.rotation.y;
+    this.shadow.material.opacity = (KART_GFX.realShadows ? 0.55 : 0.7) / (1 + (this.y + lift) * 0.6);
+    this.beam.visible = KART_GFX.night && vis === 1;
+    // أضواء الفرملة وتوهّج العوادم
+    const braking = (this.accelVis || 0) < -9 && Math.abs(this.speed) > 2;
+    this.tailMat.color.setRGB(braking ? 4.5 : 1.1, braking ? 0.22 : 0.03, braking ? 0.12 : 0.02);
+    if (this.boostT > 0) this.glowMat.color.setRGB(3.2, 1.3, 0.35); else this.glowMat.color.setRGB(0.05, 0.02, 0.01);
   }
 
   dispose(scene) {
     scene.remove(this.mesh); scene.remove(this.shadow);
+    // تحرير ذاكرة السيارة (الأنسجة المشتركة بين السيارات تبقى)
+    this.mesh.traverse((o) => {
+      if (o.geometry && !o.isSprite) o.geometry.dispose();
+      const m = o.material;
+      if (!m || Array.isArray(m)) return;
+      if (m.map && m.map !== glowTexture()) m.map.dispose();
+      m.dispose();
+    });
+    this.shadow.geometry.dispose(); this.shadow.material.dispose();
   }
 }

@@ -1,6 +1,7 @@
 // ساحات المعركة: مساحات واسعة بممرات وأسوار وعوائق ومنحدرات قفز
 import * as THREE from '../lib/three.module.min.js';
 import { rng, canvasTex, star8, textTexture, Builder } from './scenery.js';
+import { kinded, tiered, waterMat } from './gfx.js';
 import { buildEnvironment, padTexture, rampGeometry, rampTexture } from './track.js';
 
 const KR = 1.4; // نصف قطر السيارة للتصادم
@@ -21,7 +22,7 @@ export class Arena {
     scene.add(this.group);
     const seed = course.id.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0;
     this.env = buildEnvironment(this.group, scene, this.theme, seed);
-    this.b = new Builder(this.group, rng(seed + 1));
+    this.b = new Builder(this.group, rng(seed + 1), this.theme);
     this.r = rng(seed + 2);
     this.boxSpots = []; this.padSpots = []; this.jumpSpots = [];
     this.padMat = new THREE.MeshBasicMaterial({ map: padTexture() });
@@ -29,6 +30,12 @@ export class Arena {
     this.rampMat = new THREE.MeshLambertMaterial({ map: rampTexture() });
     LAYOUTS[course.layout](this);
     this.autoBoxes();
+    // حصى وشجيرات في الساحات الرملية
+    if (course.layout === 'oasis' || course.layout === 'rocks') this.b.scatter(this.theme, (rr) => {
+      const t = rr() * Math.PI * 2, d = Math.sqrt(rr()) * (this.R + 30), x = Math.cos(t) * d, z = Math.sin(t) * d;
+      if (this.solidAt(x, z, 1)) return null;
+      return [x, z, d < this.R ? 0.6 : 1];
+    });
     this.mapBounds = { minX: -this.hw, maxX: this.hw, minZ: -this.hd, maxZ: this.hd };
   }
 
@@ -200,12 +207,12 @@ export class Arena {
     this.jumpSpots.push({ x, z, tx: Math.sin(rot), tz: Math.cos(rot), hw: 6, hl: 3 });
   }
 
-  floor(tex, rep) {
+  floor(tex, rep, kind = 'road') {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(rep, rep);
     const geo = this.shape === 'circle' ? new THREE.CircleGeometry(this.R + 2, 96) : new THREE.PlaneGeometry(this.hw * 2 + 4, this.hd * 2 + 4);
     // نسخ إحداثيات UV بحيث يتكرر النسيج بشكل متساوٍ
-    const f = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+    const f = new THREE.Mesh(geo, kind === 'sand' ? kinded(new THREE.MeshLambertMaterial({ map: tex }), 'sand') : tiered(kinded(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, metalness: 0, envMapIntensity: 0.5 }), 'road'), 'medium'));
     f.rotation.x = -Math.PI / 2; f.position.y = 0.02;
     this.group.add(f);
     return f;
@@ -247,14 +254,17 @@ function wallMesh(a, ax, az, bx, bz, thick, h, mat) {
 }
 
 function stoneTex(base, line, size = 48) {
-  return canvasTex(256, 256, (g, w, h) => {
+  return canvasTex(512, 512, (g, w, h) => {
     g.fillStyle = base; g.fillRect(0, 0, w, h);
-    const r = rng(9);
-    g.strokeStyle = line; g.lineWidth = 3;
-    for (let y = 0; y < h; y += size) for (let x = 0; x < w; x += size) {
-      g.fillStyle = r() > 0.5 ? 'rgba(255,240,210,0.08)' : 'rgba(90,60,30,0.08)';
-      g.fillRect(x, y, size, size); g.strokeRect(x, y, size, size);
+    const r = rng(9), s = size * 2 * (w / 512) >= 90 ? w / 5 : w / 8;
+    for (let y = 0; y < h - 1; y += s) for (let x = 0; x < w - 1; x += s) {
+      const l = r();
+      g.fillStyle = l > 0.5 ? `rgba(255,240,210,${(l - 0.5) * 0.4})` : `rgba(60,35,12,${(0.5 - l) * 0.5})`;
+      g.fillRect(x, y, s, s);
+      g.fillStyle = 'rgba(255,248,230,.16)'; g.fillRect(x + 3, y + 3, s - 6, 2); g.fillRect(x + 3, y + 3, 2, s - 6);
+      g.fillStyle = line; g.fillRect(x, y, s, 3); g.fillRect(x, y, 3, s);
     }
+    for (let i = 0; i < 7000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(255,250,235,.07)' : 'rgba(30,18,5,.1)'; g.fillRect(r() * w, r() * h, 1 + r() * 3, 1 + r() * 2); }
   });
 }
 
@@ -315,7 +325,7 @@ const LAYOUTS = {
     ring(118 * k, 12, 0.09, 3);
     // النافورة والأعمدة
     const basin = new THREE.Mesh(new THREE.CylinderGeometry(12, 12.5, 1.8, 40), b.m.wall); basin.position.y = 0.9; a.group.add(basin);
-    const water = new THREE.Mesh(new THREE.CircleGeometry(11.3, 40), L(0x2bb3c0, { emissive: 0x08404a })); water.rotation.x = -Math.PI / 2; water.position.y = 1.7; a.group.add(water);
+    const water = new THREE.Mesh(new THREE.CircleGeometry(11.3, 40), waterMat(0x1f9fb0)); water.rotation.x = -Math.PI / 2; water.position.y = 1.7; a.group.add(water);
     const col = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.4, 6, 12), b.m.wall); col.position.y = 3.5; a.group.add(col);
     const bowl = new THREE.Mesh(new THREE.SphereGeometry(3.2, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), b.m.gold); bowl.position.y = 6.8; a.group.add(bowl);
     a.circle(0, 0, 12.5);
@@ -352,9 +362,9 @@ const LAYOUTS = {
   // واحة المعركة: بِرك وبساتين نخيل وكثبان
   oasis(a) {
     const R = a.R, b = a.b, r = b.r, k = R / 165;
-    a.floor(sandTex('#e8c17c'), R / 10);
+    a.floor(sandTex('#e8c17c'), R / 10, 'sand');
     const pond = (x, z, rad) => {
-      const w = new THREE.Mesh(new THREE.CircleGeometry(rad - 1, 40), L(0x2bb3c0, { emissive: 0x08404a })); w.rotation.x = -Math.PI / 2; w.position.set(x, 0.08, z); a.group.add(w);
+      const w = new THREE.Mesh(new THREE.CircleGeometry(rad - 1, 40), waterMat(0x1f9fb0)); w.rotation.x = -Math.PI / 2; w.position.set(x, 0.08, z); a.group.add(w);
       const sh = new THREE.Mesh(new THREE.RingGeometry(rad - 1, rad + 3, 40), L(0x9cbf5a)); sh.rotation.x = -Math.PI / 2; sh.position.set(x, 0.06, z); a.group.add(sh);
       a.circle(x, z, rad);
     };
@@ -371,7 +381,7 @@ const LAYOUTS = {
         a.circle(x, z, 1.4);
       }
     }
-    const dune = L(0xdcae6a);
+    const dune = kinded(L(0xdcae6a), 'sand');
     const tang = (t) => Math.atan2(-Math.sin(t), Math.cos(t));
     for (let q = 0; q < 10; q++) {
       const t = q / 10 * Math.PI * 2 + 1.1, d = (q % 2 ? 75 : 125) * k;
@@ -409,7 +419,7 @@ const LAYOUTS = {
       }
     }
     const basin = new THREE.Mesh(new THREE.CylinderGeometry(9, 9.5, 1.6, 32), b.m.wall); basin.position.y = 0.8; a.group.add(basin);
-    const water = new THREE.Mesh(new THREE.CircleGeometry(8.3, 32), L(0x2bb3c0, { emissive: 0x08404a })); water.rotation.x = -Math.PI / 2; water.position.y = 1.55; a.group.add(water);
+    const water = new THREE.Mesh(new THREE.CircleGeometry(8.3, 32), waterMat(0x1f9fb0)); water.rotation.x = -Math.PI / 2; water.position.y = 1.55; a.group.add(water);
     a.circle(0, 0, 9.5);
     for (const [x, z] of [[-28, -28], [28, -28], [-28, 28], [28, 28]]) { b.lantern(x, z, 6); a.circle(x, z, 0.8); }
     // شوارع: بين الكتل عند منتصف المسافة
@@ -462,6 +472,7 @@ const LAYOUTS = {
       a.rect(x, z, w2, d2);
     }
     const cols = [0xd62828, 0x1d70b8, 0x2a9d8f, 0xf2c14e, 0xf77f00];
+    const paints = cols.map((c) => kinded(L(c), 'container'));
     let placed = 0;
     for (let q = 0; q < 160 && placed < 48; q++) {
       const x = (r() - 0.5) * (hw * 2 - 40), z = (r() - 0.5) * (hd * 2 - 40);
@@ -469,7 +480,7 @@ const LAYOUTS = {
       const w2 = big ? 7 : 4, d2 = big ? 3.5 : 4;
       if (a.solidAt(x, z, Math.max(w2, d2) + 12)) continue;
       const hgt = big ? 6 : 4 + Math.floor(r() * 2) * 4;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w2 * 2, hgt, d2 * 2), L(cols[q % cols.length]));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w2 * 2, hgt, d2 * 2), paints[q % cols.length]);
       m.position.set(x, hgt / 2, z); a.group.add(m);
       a.rect(x, z, w2, d2);
       placed++;
@@ -490,13 +501,13 @@ const LAYOUTS = {
   // وادي الأعمدة: أعمدة صخرية وهضاب داخل جرف دائري
   rocks(a) {
     const R = a.R, b = a.b, r = b.r, k = R / 170;
-    a.floor(sandTex('#c96a3c'), R / 10);
-    const reds = [L(0xb4502a, { flatShading: true }), L(0x9c4024, { flatShading: true }), L(0xc8683a, { flatShading: true })];
+    a.floor(sandTex('#cf8256'), R / 10, 'sand');
+    const reds = [kinded(L(0xb4502a), 'rock'), kinded(L(0x9c4024), 'rock'), kinded(L(0xc8683a), 'rock')];
     const cliffGeo = new THREE.CylinderGeometry(R + 6, R + 22, 50, 96, 3, true);
     const pos = cliffGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) { const f = 1 + (Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1) * 0.04; pos.setX(i, pos.getX(i) * f); pos.setZ(i, pos.getZ(i) * f); }
     cliffGeo.computeVertexNormals();
-    const cliff = new THREE.Mesh(cliffGeo, L(0xa84a28, { flatShading: true, side: THREE.DoubleSide })); cliff.position.y = 24; a.group.add(cliff);
+    const cliff = new THREE.Mesh(cliffGeo, kinded(L(0xa84a28, { side: THREE.DoubleSide }), 'rock')); cliff.position.y = 24; a.group.add(cliff);
     for (const [x, z, rad] of [[60, 40, 22], [-70, -50, 26], [-40, 90, 18], [90, -80, 20], [150, 60, 20], [-150, 40, 22], [20, -160, 24], [-20, 170, 18]]) {
       b.mesa(x * k, z * k, rad, 30 + r() * 20, reds[Math.floor(r() * 3)]);
       a.circle(x * k, z * k, rad * 0.95);
