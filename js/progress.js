@@ -1,6 +1,9 @@
 // التقدّم المحفوظ على الجهاز: الدنانير، ومشتريات المرآب، والكؤوس، والأرقام القياسية، وسيارة الشبح
 import { localStorageGet, localStorageSet } from './audio.js';
 import { PAINTS, FLAMES } from './kart.js';
+import { BODIES } from './looks.js';
+// الأول = سيارة المتسابق الأصلية
+export const RIDES = [{ name: 'سيارته', icon: '⭐', price: 0 }, ...BODIES];
 
 export const CUPS = [
   { id: 'sands', name: 'كأس الرمال', icon: '🏜️', courses: ['desert', 'canyon', 'hajar'], card: ['#f3a65a', '#7a2f5a'] },
@@ -19,22 +22,24 @@ const arr = (a, n) => (Array.isArray(a) ? a.filter((i) => Number.isInteger(i) &&
 export const progress = {
   wallet: Math.max(0, P.w | 0),
   paints: new Set([0, ...arr(P.p, PAINTS.length)]), flames: new Set([0, ...arr(P.f, FLAMES.length)]),
-  paint: 0, flame: 0,
+  rides: new Set([0, ...arr(P.b, RIDES.length)]),
+  paint: 0, flame: 0, ride: 0,
   cups: P.c && typeof P.c === 'object' ? P.c : {}, records: P.r && typeof P.r === 'object' ? P.r : {},
   stars: P.s && typeof P.s === 'object' ? P.s : {},
 };
 if (progress.paints.has(P.sp)) progress.paint = P.sp;
 if (progress.flames.has(P.sf)) progress.flame = P.sf;
+if (progress.rides.has(P.sb)) progress.ride = P.sb;
 export function save() {
   const g = progress;
-  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, c: g.cups, r: g.records, s: g.stars }));
+  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, b: [...g.rides], sb: g.ride, c: g.cups, r: g.records, s: g.stars }));
 }
-export const skin = () => [progress.paint, progress.flame];
+export const skin = () => [progress.paint, progress.flame, progress.ride];
 // ما يصل من الشبكة يُتحقق منه قبل استخدامه
-export const cleanSkin = (s) => (Array.isArray(s) ? [PAINTS[s[0]] ? s[0] | 0 : 0, FLAMES[s[1]] ? s[1] | 0 : 0] : [0, 0]);
+export const cleanSkin = (s) => (Array.isArray(s) ? [PAINTS[s[0]] ? s[0] | 0 : 0, FLAMES[s[1]] ? s[1] | 0 : 0, RIDES[s[2]] ? s[2] | 0 : 0] : [0, 0, 0]);
 export function earn(n) { progress.wallet += n; save(); }
 export function buy(kind, i) {
-  const list = kind === 'paint' ? PAINTS : FLAMES, own = kind === 'paint' ? progress.paints : progress.flames;
+  const list = { paint: PAINTS, flame: FLAMES, ride: RIDES }[kind], own = progress[kind + 's'];
   if (!own.has(i)) { if (progress.wallet < list[i].price) return false; progress.wallet -= list[i].price; own.add(i); }
   progress[kind] = i; save(); return true;
 }

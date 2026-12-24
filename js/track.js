@@ -616,10 +616,10 @@ function roadTexture(th) {
     } else {
       for (let i = 0; i < 26000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(255,250,240,.07)' : 'rgba(0,0,0,.11)'; g.fillRect(r() * w, r() * h, 1 + r() * 2.5, 1 + r() * 2.5); }
       // شقوق مرمّمة بالقار
-      g.lineCap = 'round'; g.strokeStyle = 'rgba(12,10,8,.5)';
-      for (let q = 0; q < 7; q++) {
-        let x = 80 + r() * (w - 160), y = 60 + r() * (h - 320); g.lineWidth = 2 + r() * 3; g.beginPath(); g.moveTo(x, y);
-        for (let k = 0; k < 9; k++) { x += (r() - 0.5) * 70; y += r() * 26; g.lineTo(x, y); } g.stroke();
+      g.lineCap = 'round'; g.strokeStyle = 'rgba(12,10,8,.26)';
+      for (let q = 0; q < 3; q++) {
+        let x = 80 + r() * (w - 160), y = 60 + r() * (h - 320); g.lineWidth = 1.5 + r() * 1.5; g.beginPath(); g.moveTo(x, y);
+        for (let k = 0; k < 14; k++) { x += (r() - 0.5) * 26; y += 6 + r() * 14; g.lineTo(x, y); } g.stroke();
       }
     }
     // مسارات الإطارات

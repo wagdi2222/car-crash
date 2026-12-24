@@ -381,7 +381,7 @@ body.touchmode .drift { bottom: 150px; }
 .pos.up { animation: posup .5s; } .pos.down { animation: posdown .5s; }
 @keyframes posup { 30% { transform: scale(1.4); color: #8dffb0; } }
 @keyframes posdown { 30% { transform: scale(.8); color: #ff7b6b; } }
-.toast { position: absolute; top: 34%; left: 50%; transform: translate(-50%, 14px); white-space: nowrap; font-size: clamp(16px, 2.6vw, 24px); font-weight: 900; padding: 4px 18px; border-radius: 22px; background: rgba(30, 12, 40, .74); border: 2px solid var(--teal); opacity: 0; transition: opacity .2s, transform .25s; }
+.toast { position: absolute; top: 34%; left: 50%; transform: translate(-50%, 14px); white-space: nowrap; font-size: clamp(14px, 2vw, 19px); font-weight: 800; padding: 3px 14px; border-radius: 22px; background: rgba(30, 12, 40, .74); border: 2px solid var(--teal); opacity: 0; transition: opacity .2s, transform .25s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .drift.wind .bar { background: #cfefff; }
 .reward { text-align: center; min-height: 1.5em; margin: 8px 0 0; font-size: 18px; color: #ffe08a; }
@@ -433,3 +433,8 @@ body:not(.racing) .mute { top: max(12px, env(safe-area-inset-top, 0px)); bottom:
   .hasgoal .msg { top: 27%; }
   .hasgoal .toast { top: 44%; }
 }
+
+/* هياكل السيارات في المرآب */
+.rides .sw span { font-size: 30px; line-height: 1.25; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .5)); }
+.rides .sw b { white-space: nowrap; }
+.rides { grid-template-columns: repeat(4, 1fr); }

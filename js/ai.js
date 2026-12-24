@@ -19,10 +19,16 @@ export class Bot {
     this.laneT -= dt;
     if (this.laneT <= 0) { this.lane = (Math.random() - 0.5) * 12; this.laneT = 2 + Math.random() * 3; }
     // النظر إلى الأمام بمسافة ثابتة: نقاط الحلبات الطويلة متباعدة أكثر
-    const far = Math.min(1, 2.5 * track.N / track.length), ahead = Math.round((14 + Math.floor(k.speed / 6)) * far);
+    const far = Math.min(1, 2.5 * track.N / track.length), hz = track.hazards;
+    let lane = hz ? hz.avoid(k, this.lane) : this.lane;
+    const alert = hz && hz.alert && !k.drifting;
+    // الخطر أمامه: يصحّح موضعه الفعلي على الطريق لا هدفه فقط، لأنه يقطع المنعطفات من الداخل
+    if (alert) lane = Math.max(-11, Math.min(11, lane + (lane - track.nearest(k.pos, k.idx).lat) * 0.8));
+    // عند التفادي ينظر أقرب حتى يغيّر مساره في الوقت المناسب
+    const ahead = Math.round((14 + Math.floor(k.speed / 6)) * far * (alert ? 0.55 : 1));
     const i = (k.idx + ahead) % track.N;
     const p = track.points[i], r = track.rights[i];
-    const tx = p.x + r.x * this.lane, tz = p.z + r.z * this.lane;
+    const tx = p.x + r.x * lane, tz = p.z + r.z * lane;
     const want = Math.atan2(tx - k.pos.x, tz - k.pos.z);
     let d = want - k.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
     const steer = Math.max(-1, Math.min(1, d * 2.8));

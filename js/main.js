@@ -20,7 +20,9 @@ import { Net } from './net.js';
 import { Coins } from './coins.js';
 import { Stage } from './stage.js';
 import { STAGES, GOALS, MAX_STARS, starsOf, totalStars, isOpen, nextStage, starRow, reach, stageResult } from './journey.js';
-import { progress, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
+import { Hazards } from './hazards.js';
+import { OWN_BODY } from './looks.js';
+import { progress, RIDES, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
 
 const LAPS = 3;
 const INTRO = 5.4; // مدة اللقطة الافتتاحية بالثواني
@@ -98,7 +100,7 @@ let track = null, boxes = null;
 const fx = new FX(scene);
 const projs = new Projectiles(scene, null, fx);
 const stage = new Stage(scene, camera, fx);
-let coins = null;
+let coins = null, hazards = null;
 
 function loadCourse(id) {
   const c = courseById(id);
@@ -107,12 +109,13 @@ function loadCourse(id) {
   if (track) {
     scene.remove(track.group);
     disposeGroup(track.group);
-    boxes.dispose(); coins.dispose();
+    boxes.dispose(); coins.dispose(); hazards.dispose();
   }
   track = c.kind === 'arena' ? new Arena(scene, c) : new Track(scene, c);
   FXG.at = KART_GFX.ground = (x, z) => track.ground(x, z);
   boxes = new Boxes(scene, track.boxSpots);
   coins = new Coins(scene, track);
+  hazards = track.hazards = new Hazards(scene, track, fx);
   boxes.respawn = track.kind === 'arena' ? 2 : 3;
   projs.track = track;
   // الظلال: كل جسم له ارتفاع يُلقي ظلاً، وكل شيء يستقبله
@@ -254,6 +257,7 @@ function clearRace() {
   fx.clear();
   if (FLAG) { scene.remove(FLAG.group); disposeGroup(FLAG.group); FLAG = null; }
   if (coins) coins.reset();
+  if (hazards) { hazards.on = true; hazards.update(0, 0); }
   if (boxes) boxes.list.forEach((b) => { b.active = true; b.m.visible = true; b.m.scale.setScalar(1); });
 }
 
@@ -347,6 +351,7 @@ const medalOf = (t, id, sp) => { const i = parOf(id, sp).findIndex((p) => t <= p
 function setupTimeTrial() {
   boxes.list.forEach((b) => { b.active = false; b.m.visible = false; b.t = 1e9; });
   S.me.item = 'carpet'; S.me.itemCount = 3;
+  hazards.on = false; hazards.update(0, 0); // ضد الوقت: الطريق خالٍ حتى تكون الأزمنة عادلة
   S.run.key = timeKey(track.course.id, S.cur.gspeed); S.run.rec = new GhostRec(); S.run.done = null;
   const g = loadGhost(S.run.key);
   if (!g) return;
@@ -510,6 +515,7 @@ function updateRace(dt) {
       if (!S.demo) { showMsg('انطلق!', 'go'); audio.play('go'); }
       if (me && S.revT > 0 && S.revT < 0.9) { me.boost(1.3); audio.play('boost'); toast('انطلاقة مثالية! 🔥'); }
       if (!S.demo) audio.cheer(2.2);
+      if (!S.demo && hazards.cfg && hazards.on) setTimeout(() => { if (S.started && !S.demo && S.raceT < 8) toast(hazards.cfg.tip, 2600); }, 1500);
     }
     inp = NOINPUT;
   } else {
@@ -518,6 +524,7 @@ function updateRace(dt) {
     if (S.ghost) updateGhost(dt);
   }
 
+  hazards.update(S.raceT, dt); if (me || arrFocus()) hazards.focus((me || arrFocus()).pos);
   let leaderProg = -Infinity;
   for (const k of S.karts.values()) leaderProg = Math.max(leaderProg, k.prog);
   const rank = ranking();
@@ -571,6 +578,7 @@ function updateRace(dt) {
     }
   }
 
+  if (S.started && hazards.cfg && hazards.on) for (const k of S.karts.values()) if (k.owned && !k.finished) hazardHit(k);
   projs.update(dt, S.karts);
   // الإصابات تُحسب على السيارات التي نملكها فقط
   for (const k of S.karts.values()) {
@@ -666,6 +674,31 @@ function driveSound(me, inp, dt) {
   let crowd = 0;
   if (!isBattle()) { const q = Math.min(me.idx, track.N - me.idx); crowd = Math.max(0, 1 - q / 55); }
   audio.drive({ dt, on: true, s: me.speed / top, boost: me.boostT > 0, air: me.y > 0.4, rev: !S.started && inp.up, skid: me.y < 0.2 && (me.drifting || me.spinT > 0) ? 1 : 0, sand: me.offroad && me.y < 0.2, draft: Math.max(0, me.draftT), rival, crowd });
+}
+
+const arrFocus = () => S.karts.values().next().value;
+// سيارة لمست خطراً على الطريق (جمل، صخرة، نافورة…)
+function hazardHit(k) {
+  if (k.hzT > S.raceT || k.spinT > 0 || k.invT > 0) return;
+  const o = hazards.touch(k), c = hazards.cfg, mine = k === S.me;
+  if (!o) return;
+  if (c.kind === 'jet') {
+    // النافورة ترفعك: فرصة لحيلة في الهواء
+    if (k.y > 1) return;
+    k.hzT = S.raceT + 1.2; k.y = Math.max(k.y, 0.05); k.vy = 13; k.bigAir = true;
+    if (mine) { audio.play('boost'); toast(c.hit); S.camShake = 0.15; }
+    return;
+  }
+  if (c.steal) {
+    k.hzT = S.raceT + 2.5; if (k.genieT > 0 || k.shieldT > 0) return;
+    k.lost = Math.min(4, k.coins); k.coins -= k.lost; k.speed *= 0.62;
+    if (mine) { audio.play('hit'); toast(c.hit); S.camShake = 0.25; }
+    return;
+  }
+  k.hzT = S.raceT + 2.6;
+  if (!k.hit('oil')) { if (mine) audio.play('shield'); return; }
+  k.speed *= 0.45;
+  if (mine) { audio.play('hit'); audio.play('bump'); S.camShake = 0.45; toast(c.hit); }
 }
 
 function onMyEvents(ev) {
@@ -1234,10 +1267,10 @@ function showMsg(text, cls = '') {
 }
 
 let toastT = 0;
-function toast(text) {
+function toast(text, ms = 1500) {
   const el = $('toast');
   el.textContent = text; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 1700);
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), ms);
 }
 
 const mm = $('minimap'), mmc = mm.getContext('2d');
@@ -1465,7 +1498,7 @@ function toGarage() {
 function buildShop() {
   const make = (id, kind, list, own, css) => {
     const el = $(id);
-    el.innerHTML = list.map((p, i) => `<button class="sw ${progress[kind] === i ? 'sel' : ''} ${own.has(i) ? '' : 'locked'}" data-i="${i}"><i style="background:${css(p)}"></i><b>${p.name}</b>${own.has(i) ? '' : `<small><i class="coin"></i>${AR(p.price)}</small>`}</button>`).join('');
+    el.innerHTML = list.map((p, i) => `<button class="sw ${progress[kind] === i ? 'sel' : ''} ${own.has(i) ? '' : 'locked'}" data-i="${i}">${kind === 'ride' ? `<span>${i ? p.icon : RIDES[OWN_BODY[S.char] + 1].icon}</span>` : `<i style="background:${css(p)}"></i>`}<b>${p.name}</b>${own.has(i) ? '' : `<small><i class="coin"></i>${AR(p.price)}</small>`}</button>`).join('');
     el.querySelectorAll('.sw').forEach((b) => b.addEventListener('click', () => {
       const i = +b.dataset.i, had = own.has(i);
       audio.init();
@@ -1477,6 +1510,7 @@ function buildShop() {
   };
   const hex = (c) => '#' + new THREE.Color(c).getHexString();
   make('paints', 'paint', PAINTS, progress.paints, (p) => { const c = hex(p.c === undefined ? CHARS[S.char].color : p.c); return p.m === 1 ? `linear-gradient(135deg, #fff, ${c} 35%, #5a5a60 60%, ${c})` : `radial-gradient(circle at 32% 28%, #fff8, transparent 45%), ${c}`; });
+  make('rides', 'ride', RIDES, progress.rides, (p) => p.icon || '');
   make('flames', 'flame', FLAMES, progress.flames, (p) => `radial-gradient(circle at 50% 70%, ${hex(p.c[1])}, ${hex(p.c[0])} 65%)`);
 }
 
@@ -1489,7 +1523,7 @@ function showScreen(id) {
 }
 
 // ---------- القائمة ----------
-const AVATAR = { ghutra: '🧔', hijab: '🧕', turban: '👳', fez: '👲', tiara: '👸', genie: '🧞', shemagh: '🦅' };
+const AVATAR = { ghutra: '🧔', hijab: '🧕', turban: '👳', fez: '👲', tiara: '👸', genie: '🧞', shemagh: '🦅', helm: '⚔️' };
 function buildCharPicker() {
   const wrap = $('chars');
   wrap.innerHTML = CHARS.map((c, i) => `<button class="char ${i === S.char ? 'sel' : ''}" data-i="${i}" style="--c:#${new THREE.Color(c.color).getHexString()}">

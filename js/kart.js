@@ -2,17 +2,18 @@
 import * as THREE from '../lib/three.module.min.js';
 import { mergeStatic } from './scenery.js';
 import { glowTexture } from './gfx.js';
+import { BODIES, OWN_BODY, buildBody, buildDriver } from './looks.js';
 
 // st = [السرعة، التسارع، التحكم] من ١ إلى ٥
 export const CHARS = [
-  { name: 'صقر', color: 0xd62828, trim: 0xf2c14e, wear: 'ghutra', cloth: 0xffffff, desc: 'سريع كالصقر', st: [5, 3, 2] },
+  { name: 'صقر', color: 0xd62828, trim: 0xf2c14e, wear: 'ghutra', cloth: 0xe4e0d8, desc: 'سريع كالصقر', st: [5, 3, 2] },
   { name: 'ليلى', color: 0x7b2cbf, trim: 0xffd166, wear: 'hijab', cloth: 0xff70a6, desc: 'ملكة الانجراف', st: [3, 3, 5] },
   { name: 'جحا', color: 0x2a9d8f, trim: 0xf4e285, wear: 'turban', cloth: 0xf4e285, desc: 'ماكر وظريف', st: [2, 5, 4] },
   { name: 'شهرزاد', color: 0xe9a23b, trim: 0x9b2226, wear: 'hijab', cloth: 0x9b2226, desc: 'ألف حكاية وحكاية', st: [3, 4, 3] },
-  { name: 'سندباد', color: 0x1d70b8, trim: 0xffffff, wear: 'turban', cloth: 0xffffff, desc: 'بحّار الصحراء', st: [4, 3, 3] },
-  { name: 'عنترة', color: 0x333333, trim: 0xf77f00, wear: 'ghutra', cloth: 0xd62828, desc: 'فارس لا يُهزم', st: [4, 4, 2] },
+  { name: 'سندباد', color: 0x1d70b8, trim: 0xf2f2f2, wear: 'turban', cloth: 0xe2ddd0, desc: 'بحّار الصحراء', st: [4, 3, 3] },
+  { name: 'عنترة', color: 0x333333, trim: 0xf77f00, wear: 'helm', cloth: 0xd62828, desc: 'فارس لا يُهزم', st: [4, 4, 2] },
   { name: 'علاء الدين', color: 0xff006e, trim: 0xffd166, wear: 'fez', cloth: 0xc1121f, shirt: 0x7b2cbf, desc: 'صاحب المصباح', st: [3, 5, 3] },
-  { name: 'ياسمين', color: 0x00b4d8, trim: 0xf2c14e, wear: 'tiara', cloth: 0x48cae4, shirt: 0x48cae4, desc: 'أميرة سريعة البديهة', st: [2, 4, 5] },
+  { name: 'ياسمين', color: 0x00b4d8, trim: 0xf2c14e, wear: 'tiara', cloth: 0x7fe3f2, shirt: 0x48cae4, desc: 'أميرة سريعة البديهة', st: [2, 4, 5] },
   { name: 'المارد', color: 0x3a0ca3, trim: 0xf2c14e, wear: 'genie', cloth: 0xf2c14e, skin: 0x4ea8de, shirt: 0x3a0ca3, desc: 'قوة خارقة وسرعة هائلة', st: [5, 2, 3] },
   { name: 'حمدان', color: 0x80b918, trim: 0x111111, wear: 'shemagh', cloth: 0xd62828, desc: 'صقّار من البادية', st: [4, 2, 4] },
 ];
@@ -91,7 +92,7 @@ function shadowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-function buildModel(ch, pt = PAINTS[0]) {
+function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'formula') {
   const g = new THREE.Group();
   const body = new THREE.Group();
   g.add(body);
@@ -99,14 +100,21 @@ function buildModel(ch, pt = PAINTS[0]) {
   const carbon = STD(0x15161a, { roughness: 0.42, metalness: 0.35 });
   const rubber = STD(0x131313, { roughness: 0.92 });
   const glow = new THREE.MeshBasicMaterial({ color: 0x1a0d08 });
-  const trim = STD(ch.trim, { roughness: 0.3, metalness: 0.8 });
+  const trim = STD(new THREE.Color(ch.trim).multiplyScalar(0.82), { roughness: 0.46, metalness: 0.65 });
   const dark = STD(0x1b1b1b, { roughness: 0.85 });
   const chrome = STD(0xb9bcc2, { roughness: 0.24, metalness: 1 });
-  const skin = STD(ch.skin || 0xc68642, { roughness: 0.7 });
-  const cloth = ch.wear === 'shemagh' ? STD(0xffffff, { map: checkerTex('#ffffff', '#c1121f'), roughness: 0.9 }) : STD(ch.cloth, { roughness: 0.9 });
-  const shirt = STD(ch.shirt || 0xf5f0e6, { roughness: 0.9 });
+  // مادة بألوان مخزّنة في الشكل نفسه: وجه المتسابق وملابسه كلها في رسمة واحدة
+  const vc = STD(0xffffff, { vertexColors: true, roughness: 0.72 }), vcSide = STD(0xffffff, { vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
+  const cloth = ch.wear === 'shemagh' ? STD(0xffffff, { map: checkerTex('#ffffff', '#c1121f'), roughness: 0.9 }) : null;
+  const clothSide = cloth && cloth.clone(); if (clothSide) clothSide.side = THREE.DoubleSide;
   const add = (geo, mat, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
 
+  const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c0).multiplyScalar(2.2) });
+  const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1a14).multiplyScalar(0.9) });
+  if (kind !== 'formula') {
+    const gold = kind === 'lamp' ? STD(0xf0b030, { roughness: 0.24, metalness: 0.9, envMapIntensity: 1.3 }) : null;
+    buildBody[kind](add, { paint, trim, carbon, chrome, vc, head, tail, gold, fire: gold && new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff8a1c).multiplyScalar(2.4) }) }, ch);
+  } else {
   BODY_GEO = BODY_GEO || bodyGeometry();
   add(BODY_GEO, paint, 0, 0, 0);
   // جوانب انسيابية
@@ -146,6 +154,7 @@ function buildModel(ch, pt = PAINTS[0]) {
   for (let k = 0; k < 3; k++) add(new THREE.BoxGeometry(0.62, 0.035, 0.05), chrome, 0, 0.64 + k * 0.09, -2.12);
   const diff = add(new THREE.BoxGeometry(1.7, 0.06, 0.6), carbon, 0, 0.3, -2.1); diff.rotation.x = 0.35;
   for (const x of [-0.75, -0.38, 0, 0.38, 0.75]) add(new THREE.BoxGeometry(0.04, 0.24, 0.5), carbon, x, 0.32, -2.12);
+  }
   // عوادم مزدوجة مجوّفة
   for (const s of [-1, 1]) {
     const ex = add(new THREE.CylinderGeometry(0.17, 0.14, 0.7, 14, 1, true), chrome, s * 0.4, 0.5, -2.2); ex.rotation.x = Math.PI / 2 + 0.12;
@@ -153,8 +162,7 @@ function buildModel(ch, pt = PAINTS[0]) {
     const inn = add(new THREE.CircleGeometry(0.15, 14), glow, s * 0.4, 0.53, -2.46); inn.rotation.y = Math.PI;
   }
   // أضواء أمامية وخلفية (تتوهج مع تأثير الإضاءة)
-  const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c0).multiplyScalar(2.2) });
-  const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1a14).multiplyScalar(0.9) });
+  if (kind === 'formula') {
   for (const s of [-1, 1]) {
     const hs = add(new THREE.SphereGeometry(0.16, 12, 8), chrome, s * 0.55, 0.64, 2.86); hs.scale.z = 0.7;
     add(new THREE.SphereGeometry(0.115, 10, 8), head, s * 0.55, 0.64, 2.94);
@@ -173,65 +181,12 @@ function buildModel(ch, pt = PAINTS[0]) {
   // نجمة على المقدمة
   const star = add(new THREE.OctahedronGeometry(0.32, 0), trim, 0, 1.07, 1.45);
   star.scale.set(1, 0.35, 1);
+  }
   // المقعد
   add(new THREE.BoxGeometry(1.1, 0.9, 0.25), dark, 0, 1.2, -0.95);
 
   // السائق
-  const headG = new THREE.Group(), armsG = new THREE.Group(); headG.position.set(0, 1.73, -0.42); armsG.position.set(0, 1.62, -0.42);
-  const torso = add(new THREE.CapsuleGeometry(0.4, 0.45, 4, 10), shirt, 0, 1.4, -0.45);
-  torso.scale.z = 0.85;
-  for (const s of [-1, 1]) {
-    const arm = add(new THREE.CapsuleGeometry(0.11, 0.65, 3, 6), shirt, s * 0.42, 1.45 - 1.62, -0.05 + 0.42, armsG);
-    arm.rotation.x = 1.1; arm.rotation.z = -s * 0.25;
-    add(new THREE.SphereGeometry(0.12, 8, 6), skin, s * 0.3, 1.3 - 1.62, 0.35 + 0.42, armsG);
-  }
-  const hy = 2.08, hz = -0.42;
-  const hadd = (geo, mat, x, y, z) => add(geo, mat, x, y - headG.position.y, z - hz, headG);
-  hadd(new THREE.SphereGeometry(0.42, 18, 14), skin, 0, hy, hz);
-  const eyeW = new THREE.MeshBasicMaterial({ color: 0xffffff }), eyeB = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  for (const s of [-1, 1]) {
-    hadd(new THREE.SphereGeometry(0.085, 8, 6), eyeW, s * 0.15, hy + 0.06, hz + 0.36);
-    hadd(new THREE.SphereGeometry(0.045, 6, 6), eyeB, s * 0.15, hy + 0.06, hz + 0.43);
-  }
-  hadd(new THREE.SphereGeometry(0.07, 6, 6), skin, 0, hy - 0.05, hz + 0.42);
-  if (ch.wear === 'ghutra' || ch.wear === 'shemagh') {
-    // الغطاء مزاح للخلف فيبقى الوجه مكشوفاً
-    hadd(new THREE.SphereGeometry(0.5, 20, 14), cloth, 0, hy + 0.05, hz - 0.17);
-    const drape = hadd(new THREE.CylinderGeometry(0.5, 0.78, 0.95, 14, 1, true, Math.PI * 0.35, Math.PI * 1.3), cloth, 0, hy - 0.42, hz - 0.14);
-    drape.material = cloth.clone(); drape.material.side = THREE.DoubleSide;
-    const agal = hadd(new THREE.TorusGeometry(0.42, 0.07, 8, 20), dark, 0, hy + 0.32, hz - 0.15);
-    agal.rotation.x = Math.PI / 2;
-  } else if (ch.wear === 'turban') {
-    for (let k = 0; k < 3; k++) {
-      const t = hadd(new THREE.TorusGeometry(0.38 - k * 0.08, 0.15, 10, 18), cloth, 0, hy + 0.25 + k * 0.17, hz);
-      t.rotation.x = Math.PI / 2;
-    }
-    hadd(new THREE.OctahedronGeometry(0.12, 0), trim, 0, hy + 0.32, hz + 0.4);
-  } else if (ch.wear === 'fez') {
-    hadd(new THREE.CylinderGeometry(0.28, 0.36, 0.42, 16), cloth, 0, hy + 0.48, hz);
-    const tas = hadd(new THREE.CylinderGeometry(0.03, 0.05, 0.35, 5), dark, 0.18, hy + 0.55, hz - 0.2);
-    tas.rotation.z = 0.5;
-    // شارب
-    const ms = hadd(new THREE.TorusGeometry(0.12, 0.035, 5, 10, Math.PI), dark, 0, hy - 0.14, hz + 0.39);
-    ms.rotation.z = Math.PI;
-  } else if (ch.wear === 'genie') {
-    // المارد: قمة شعر مربوطة وأقراط ذهبية
-    hadd(new THREE.SphereGeometry(0.16, 8, 6), dark, 0, hy + 0.42, hz - 0.05);
-    const tail = hadd(new THREE.ConeGeometry(0.12, 0.7, 8), dark, 0, hy + 0.35, hz - 0.45);
-    tail.rotation.x = -2.2;
-    for (const s of [-1, 1]) { const e = hadd(new THREE.TorusGeometry(0.09, 0.025, 6, 12), trim, s * 0.42, hy - 0.15, hz); e.rotation.y = Math.PI / 2; }
-  } else {
-    // حجاب (ومع تاج لياسمين)
-    const hij = hadd(new THREE.SphereGeometry(0.5, 20, 14), cloth, 0, hy + 0.03, hz - 0.17);
-    hij.scale.y = 1.04;
-    const back = hadd(new THREE.CylinderGeometry(0.48, 0.64, 0.82, 14, 1, true, Math.PI * 0.4, Math.PI * 1.2), cloth, 0, hy - 0.44, hz - 0.14);
-    back.material = cloth.clone(); back.material.side = THREE.DoubleSide;
-    if (ch.wear === 'tiara') {
-      const crown = hadd(new THREE.TorusGeometry(0.4, 0.05, 6, 20), trim, 0, hy + 0.36, hz - 0.12);
-      crown.rotation.x = Math.PI / 2 - 0.3;
-      hadd(new THREE.OctahedronGeometry(0.11, 0), new THREE.MeshBasicMaterial({ color: 0xff4d8d }), 0, hy + 0.5, hz + 0.24);
-    }
-  }
+  const face = buildDriver(ch, charI, body, add, { vc, vcSide, cloth, clothSide }), { headG, armsG } = face;
   // المقود
   const sw = add(new THREE.TorusGeometry(0.27, 0.05, 6, 14), dark, 0, 1.38, 0.38);
   sw.rotation.x = -0.6;
@@ -316,7 +271,11 @@ function buildModel(ch, pt = PAINTS[0]) {
   g.traverse((o) => { if (o.isMesh && o.material && o.material !== chrome && (o.material.isMeshStandardMaterial || o.material.isMeshLambertMaterial)) { o.castShadow = true; } });
   // دمج القطع ذات المادة نفسها: سيارة مفصّلة بعدد قليل من عمليات الرسم
   mergeStatic(body);
-  mergeStatic(headG); mergeStatic(armsG);
+  // الأجزاء المتحركة تُدمج كل واحد وحده
+  for (const q of [face.iris, face.lids, face.drape, face.mOpen]) { headG.remove(q); mergeStatic(q); }
+  face.mShut.userData.keep = true;
+  mergeStatic(headG); for (const q of armsG.children) mergeStatic(q);
+  headG.add(face.iris, face.lids, face.drape, face.mOpen);
   body.add(headG, armsG);
   for (const w of wheels) mergeStatic(w.children[0]);
 
@@ -334,7 +293,7 @@ function buildModel(ch, pt = PAINTS[0]) {
   const mats = new Set();
   body.traverse((o) => { if (o.isMesh) mats.add(o.material); });
   g.children.forEach((c) => { if (wheels.includes(c)) c.traverse((o) => { if (o.isMesh) mats.add(o.material); }); });
-  return { g, body, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, mats: [...mats] };
+  return { g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, mats: [...mats] };
 }
 
 function nameSprite(text, color) {
@@ -360,8 +319,10 @@ export class Kart {
     const pt = PAINTS[skin && skin[0] | 0] || PAINTS[0];
     this.flameC = (FLAMES[skin && skin[1] | 0] || FLAMES[0]).c;
     this.color = pt.c === undefined ? ch.color : pt.c;
-    const m = buildModel(ch, pt);
-    this.mesh = m.g; this.mesh.rotation.order = 'YXZ'; this.headG = m.headG; this.armsG = m.armsG;
+    const own = OWN_BODY[this.char] || 0, bi = skin && skin[2] | 0;
+    this.blink = 1 + Math.random() * 4; this.joy = 0;
+    const m = buildModel(ch, pt, this.char, (BODIES[bi - 1] || BODIES[own]).id);
+    this.mesh = m.g; this.mesh.rotation.order = 'YXZ'; this.headG = m.headG; this.armsG = m.armsG; this.face = m.face;
     Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, glowMat: m.glow, paint: m.paint, mats: m.mats });
     this.st = ch.st;
     scene.add(this.mesh); scene.add(this.shadow);
@@ -729,8 +690,12 @@ export class Kart {
     this.headG.rotation.z += (-steer * 0.14 - (this.yawRate || 0) * 0.05 - this.headG.rotation.z) * Math.min(1, dt * 8 || 1);
     const joy = this.cheer > 0 || this.trickT > 0 ? 1 : 0;
     if (this.cheer > 0) this.cheer -= dt;
-    this.armsG.rotation.x += ((joy ? -1.75 + Math.sin(performance.now() / 90) * 0.18 : 0) - this.armsG.rotation.x) * Math.min(1, dt * 9 || 1);
     this.armsG.rotation.z = joy ? 0 : steer * 0.22;
+    for (const q of this.armsG.children) {
+      const e = Math.min(1, dt * 9 || 1), w = Math.sin(performance.now() / 90 + q.userData.side) * 0.16;
+      q.rotation.x += ((joy ? -1.85 : 0) - q.rotation.x) * e; q.rotation.z += ((joy ? -q.userData.side * (0.75 + w) : 0) - q.rotation.z) * e;
+    }
+    this.updateFace(dt, steer, joy);
     this.wheelRot += this.speed * dt / 0.55;
     this.wheels.forEach((w, i) => {
       w.children[0].rotation.x = this.wheelRot;
@@ -773,6 +738,20 @@ export class Kart {
     const braking = (this.accelVis || 0) < -9 && Math.abs(this.speed) > 2;
     this.tailMat.color.setRGB(braking ? 4.5 : 1.1, braking ? 0.22 : 0.03, braking ? 0.12 : 0.02);
     if (this.boostT > 0) this.glowMat.color.setRGB(3.2, 1.3, 0.35); else this.glowMat.color.setRGB(0.05, 0.02, 0.01);
+  }
+
+  // تعابير الوجه: رمش، ونظر نحو المنعطف، وفم يفتح فرحاً أو ألماً، وقماش يرفرف مع السرعة
+  updateFace(dt, steer, joy) {
+    const f = this.face, hurt = this.spinT > 0 || this.flags & F.SPIN, open = hurt || joy || this.boostT > 0.25;
+    this.blink -= dt; if (this.blink < 0) this.blink = 1.6 + Math.random() * 3.6;
+    const want = this.blink < 0.13 ? 1.5 : hurt ? -1.25 : joy ? -0.6 : -0.85;
+    f.lids.rotation.x += (want - f.lids.rotation.x) * Math.min(1, dt * 34 || 1);
+    f.iris.position.x += (steer * 0.045 - f.iris.position.x) * Math.min(1, dt * 7 || 1);
+    f.mOpen.visible = !!open; f.mShut.visible = !open;
+    const v = Math.min(1, Math.abs(this.speed) / MAX_SPEED), t = performance.now() / 1000 + this.char;
+    const air = 0.05 + v * 0.62 + (this.boostT > 0 ? 0.25 : 0) + Math.sin(t * (7 + v * 9)) * 0.07 * (0.25 + v);
+    f.drape.rotation.x += (air - f.drape.rotation.x) * Math.min(1, dt * 9 || 1);
+    f.drape.rotation.z += ((this.yawRate || 0) * 0.16 * v + Math.sin(t * 5.3) * 0.05 * v - f.drape.rotation.z) * Math.min(1, dt * 7 || 1);
   }
 
   dispose(scene) {
