@@ -160,7 +160,7 @@ export class Builder {
 
   // حصى وأعشاب متناثرة، كلها في عمليات رسم قليلة
   scatter(theme, spot) {
-    const r = rng(909), green = theme.scenery === 'mountain' || theme.layout === 'oasis';
+    const r = rng(909), green = theme.green || theme.scenery === 'mountain' || theme.layout === 'oasis';
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
     const fill = (mesh, n, place) => {
       let k = 0;
@@ -176,7 +176,7 @@ export class Builder {
       m4.compose(p.set(s[0], z * 0.25, s[1]), q.setFromEuler(e.set(r() * 6, r() * 6, r() * 6)), sc.set(z, z * (0.6 + r() * 0.4), z));
       stones.setMatrixAt(k, m4); stones.setColorAt(k, c.copy(base).multiplyScalar(0.55 + r() * 0.45));
     });
-    if (theme.scenery === 'souq') return;
+    if (theme.scenery === 'souq' || theme.bare) return;
     const tg = new THREE.BufferGeometry(), pos = [], uv = [], nor = [], idx = [];
     for (let k = 0; k < 3; k++) {
       const a = k / 3 * Math.PI, x = Math.cos(a) * 0.6, z = Math.sin(a) * 0.6, o = pos.length / 3;

@@ -2,6 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { rng, canvasTex, textTexture, Builder } from './scenery.js';
 import { HeightField, roadHeights } from './terrain.js';
+import { PLACES } from './places.js';
 import { U, kinded, tiered, skyMaterial, waterMat, horizonTerrain } from './gfx.js';
 
 export const ROAD_W = 24;
@@ -34,7 +35,7 @@ export function buildEnvironment(group, scene, theme, seed, hole) {
   U.uSunDir.value.copy(v3(s.sun)).normalize();
   U.uSunFog.value.setRGB(s.sunCol[0], s.sunCol[1] * 0.8, s.sunCol[2] * 0.5).multiplyScalar(night ? 0.05 : 0.75);
   U.uLeaf.value = night ? 0.03 : 0.2;
-  U.uRip.value = theme.dunes && theme.scenery !== 'mountain' ? 1 : 0;
+  U.uRip.value = theme.dunes && theme.scenery !== 'mountain' && theme.horizon !== 'mountain' ? 1 : 0;
   sun.position.copy(v3(s.sun)).multiplyScalar(500);
   // ظلال تتبع اللاعب (تُفعَّل حسب إعداد الجودة)
   sun.castShadow = true;
@@ -54,7 +55,7 @@ export function buildEnvironment(group, scene, theme, seed, hole) {
   group.add(ground);
 
   if (theme.dunes) {
-    const style = theme.scenery === 'canyon' || theme.layout === 'rocks' ? 'canyon' : theme.scenery === 'mountain' ? 'mountain' : 'desert';
+    const style = theme.horizon || (theme.scenery === 'canyon' || theme.layout === 'rocks' ? 'canyon' : theme.scenery === 'mountain' ? 'mountain' : 'desert');
     const hz = horizonTerrain(style, theme.dunes, r); hz.userData.h = true;
     group.add(hz);
   }
@@ -87,7 +88,7 @@ export class Track {
     // التضاريس: ارتفاع الطريق والأرض المحيطة به
     this.H = roadHeights(course.hills, this.N);
     const sc = this.theme.scenery;
-    this.field = new HeightField(this, this.H, LIMIT + 4, { dunes: sc === 'desert' ? 3.2 : sc === 'canyon' ? 2.5 : sc === 'mountain' ? 5 : 0, low: this.theme.water ? -2.5 : -1 });
+    this.field = new HeightField(this, this.H, LIMIT + 4, { dunes: this.theme.rough || (sc === 'desert' ? 3.2 : sc === 'canyon' ? 2.5 : sc === 'mountain' ? 5 : 0), low: this.theme.water ? -2.5 : -1 });
     this.env = buildEnvironment(this.group, scene, this.theme, seed);
     this.sandMat = kinded(new THREE.MeshLambertMaterial({ color: this.theme.ground.base, side: THREE.DoubleSide }), 'sand');
     this.buildRoad();
@@ -97,7 +98,8 @@ export class Track {
     this.jumpSpots = [];
     this.buildJumps();
     this.b = new Builder(this.group, rng(seed + 1), this.theme);
-    ({ desert: () => this.sceneryDesert(), souq: () => this.scenerySouq(), coast: () => this.sceneryCoast(), canyon: () => this.sceneryCanyon(), mountain: () => this.sceneryMountain() })[this.theme.scenery]();
+    if (PLACES[sc]) PLACES[sc](this);
+    else ({ desert: () => this.sceneryDesert(), souq: () => this.scenerySouq(), coast: () => this.sceneryCoast(), canyon: () => this.sceneryCanyon(), mountain: () => this.sceneryMountain() })[this.theme.scenery]();
     this.b.scatter(this.theme, (rr) => this.scatterSpot(rr));
     for (const i of course.boxes) {
       const p = this.points[i], r = this.rights[i];

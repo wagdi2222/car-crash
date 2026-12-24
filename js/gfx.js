@@ -182,6 +182,17 @@ const KIND = {
     vec3 gsky = mix( vec3( 0.12, 0.2, 0.3 ), vec3( 0.55, 0.72, 0.85 ), clamp( vWp.y / 150.0, 0.0, 1.0 ) * 0.7 + gcell * 0.35 );
     vec3 gfac = mix( gsky, diffuseColor.rgb, gline );
     diffuseColor.rgb = mix( mix( gsky, diffuseColor.rgb, 0.35 ), gfac, gfade );`,
+  // أبراج المستقبل: نوافذ مضاءة عشوائياً بألوان دافئة وباردة
+  city: `
+    vec3 gn = normalize( vWn );
+    float gs = 1.0 - smoothstep( 0.3, 0.6, abs( gn.y ) );
+    vec2 gq = vec2( dot( vWp.xz, vec2( -gn.z, gn.x ) ) / 2.4, vWp.y / 3.2 ), gf = fract( gq ), gi = floor( gq ), gw = fwidth( gq );
+    float gh = fract( sin( dot( mod( gi, 97.0 ), vec2( 12.9898, 78.233 ) ) ) * 4375.8545 ), gh2 = fract( gh * 57.31 );
+    float gm = smoothstep( 0.1, 0.18, gf.x ) * smoothstep( 0.9, 0.82, gf.x ) * smoothstep( 0.2, 0.28, gf.y ) * smoothstep( 0.86, 0.78, gf.y );
+    float gfade = 1.0 - smoothstep( 0.45, 1.3, max( gw.x, gw.y ) );
+    vec3 gcol = gh2 < 0.55 ? vec3( 1.0, 0.72, 0.38 ) : gh2 < 0.85 ? vec3( 0.45, 0.8, 1.0 ) : vec3( 1.0, 0.45, 0.85 );
+    totalEmissiveRadiance += gs * mix( vec3( 0.05, 0.042, 0.06 ), gcol * gm * step( 0.56, gh ) * ( 0.35 + 0.75 * gh2 ), gfade );
+    diffuseColor.rgb *= mix( 1.0, 0.7, gm * gs * gfade );`,
   // ماء: موج متحرك بعكس السماء
   water: `
     vec2 gp = vWp.xz;

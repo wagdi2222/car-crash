@@ -779,7 +779,8 @@ export class Kart {
     scene.remove(this.mesh); scene.remove(this.shadow);
     // تحرير ذاكرة السيارة (الأنسجة المشتركة بين السيارات تبقى)
     this.mesh.traverse((o) => {
-      if (o.geometry && !o.isSprite) o.geometry.dispose();
+      // الإطار مشترك بين كل السيارات: لو حُذف وأُعيد رسمه في الإطار الزمني نفسه لاختفى حتى نهاية السباق
+      if (o.geometry && !o.isSprite && o.geometry !== TIRE_GEO && o.geometry !== BODY_GEO) o.geometry.dispose();
       const m = o.material;
       if (!m || Array.isArray(m)) return;
       if (m.map && m.map !== glowTexture()) m.map.dispose();

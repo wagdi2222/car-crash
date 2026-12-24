@@ -10,6 +10,12 @@ const STYLES = {
   coast: { bpm: 132, root: 174.61, scale: AJAM, lead: 'qanun', beat: 'khaliji', seed: 37 },
   canyon: { bpm: 128, root: 130.81, scale: HIJAZ, lead: 'ney', beat: 'saidi', seed: 41 },
   mountain: { bpm: 124, root: 146.83, scale: NAHAWAND, lead: 'ney', beat: 'maqsum', seed: 53 },
+  petra: { bpm: 122, root: 138.59, scale: HIJAZ, lead: 'ney', beat: 'maqsum', seed: 71 },
+  nile: { bpm: 120, root: 155.56, scale: KURD, lead: 'qanun', beat: 'saidi', seed: 83 },
+  asir: { bpm: 130, root: 164.81, scale: AJAM, lead: 'ney', beat: 'khaliji', seed: 97 },
+  socotra: { bpm: 126, root: 146.83, scale: AJAM, lead: 'oud', beat: 'khaliji', seed: 103 },
+  snow: { bpm: 116, root: 174.61, scale: NAHAWAND, lead: 'qanun', beat: 'maqsum', seed: 109 },
+  neon: { bpm: 140, root: 130.81, scale: NAHAWAND, lead: 'qanun', beat: 'saidi', seed: 127 },
   battle: { bpm: 138, root: 123.47, scale: HIJAZ, lead: 'oud', beat: 'saidi', seed: 67 },
 };
 // د = دُم، ت = تَك، ك = كَ خفيفة (١٦ خطوة)

@@ -5,7 +5,10 @@ import { PAINTS, FLAMES } from './kart.js';
 export const CUPS = [
   { id: 'sands', name: 'كأس الرمال', icon: '🏜️', courses: ['desert', 'canyon', 'hajar'], card: ['#f3a65a', '#7a2f5a'] },
   { id: 'nights', name: 'كأس الليالي', icon: '🌙', courses: ['coast', 'souq', 'night'], card: ['#3f6fd0', '#1d1240'] },
+  { id: 'heritage', name: 'كأس الأمجاد', icon: '🏛️', courses: ['petra', 'nile', 'asir'], card: ['#e58a6f', '#2f5a3c'] },
+  { id: 'wonders', name: 'كأس العجائب', icon: '✨', courses: ['socotra', 'snow', 'neon'], card: ['#2fc7b8', '#8a1a7a'] },
   { id: 'grand', name: 'الكأس الكبرى', icon: '👑', courses: ['desert', 'coast', 'canyon', 'souq', 'hajar', 'night'], card: ['#e0a520', '#6b2a0c'] },
+  { id: 'legends', name: 'كأس الأساطير', icon: '🐉', courses: ['petra', 'socotra', 'nile', 'snow', 'asir', 'neon'], card: ['#7a4ac8', '#141a5a'] },
 ];
 export const CUP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 export const PRIZE = [40, 28, 20, 14, 10, 8, 6, 5]; // دنانير حسب المركز
@@ -18,12 +21,13 @@ export const progress = {
   paints: new Set([0, ...arr(P.p, PAINTS.length)]), flames: new Set([0, ...arr(P.f, FLAMES.length)]),
   paint: 0, flame: 0,
   cups: P.c && typeof P.c === 'object' ? P.c : {}, records: P.r && typeof P.r === 'object' ? P.r : {},
+  stars: P.s && typeof P.s === 'object' ? P.s : {},
 };
 if (progress.paints.has(P.sp)) progress.paint = P.sp;
 if (progress.flames.has(P.sf)) progress.flame = P.sf;
 export function save() {
   const g = progress;
-  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, c: g.cups, r: g.records }));
+  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, c: g.cups, r: g.records, s: g.stars }));
 }
 export const skin = () => [progress.paint, progress.flame];
 // ما يصل من الشبكة يُتحقق منه قبل استخدامه

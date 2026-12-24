@@ -18,7 +18,8 @@ export class Bot {
     const k = this.k;
     this.laneT -= dt;
     if (this.laneT <= 0) { this.lane = (Math.random() - 0.5) * 12; this.laneT = 2 + Math.random() * 3; }
-    const ahead = 14 + Math.floor(k.speed / 6);
+    // النظر إلى الأمام بمسافة ثابتة: نقاط الحلبات الطويلة متباعدة أكثر
+    const far = Math.min(1, 2.5 * track.N / track.length), ahead = Math.round((14 + Math.floor(k.speed / 6)) * far);
     const i = (k.idx + ahead) % track.N;
     const p = track.points[i], r = track.rights[i];
     const tx = p.x + r.x * this.lane, tz = p.z + r.z * this.lane;
@@ -27,7 +28,7 @@ export class Bot {
     const steer = Math.max(-1, Math.min(1, d * 2.8));
 
     // تقدير حدة المنعطف القادم للانجراف
-    const t1 = track.tangents[k.idx], t2 = track.tangents[(k.idx + 25) % track.N];
+    const t1 = track.tangents[k.idx], t2 = track.tangents[(k.idx + Math.round(25 * far)) % track.N];
     const bend = Math.atan2(t1.x * t2.z - t1.z * t2.x, t1.x * t2.x + t1.z * t2.z); // سالب = يسار؟
     let drift = false;
     // انجراف فقط في المنعطفات الحادة، وفي اتجاه المنعطف نفسه

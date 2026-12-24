@@ -19,6 +19,7 @@ import { Audio, localStorageGet, localStorageSet } from './audio.js';
 import { Net } from './net.js';
 import { Coins } from './coins.js';
 import { Stage } from './stage.js';
+import { STAGES, GOALS, MAX_STARS, starsOf, totalStars, isOpen, nextStage, starRow, reach, stageResult } from './journey.js';
 import { progress, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
 
 const LAPS = 3;
@@ -27,8 +28,8 @@ const BATTLE_TIME = 180; // مدة المعركة بالثواني
 const CAPS_TO_WIN = 5; // عدد مرات إيصال الراية للفوز
 const POINTS_TO_WIN = 10; // نمط النقاط: أول من يصيب ١٠ مرات يفوز (والفريق ١٥)
 const TEAM_POINTS_TO_WIN = 15;
-const LIVES = 3;
-const hearts = (n) => '❤️'.repeat(Math.max(0, Math.min(LIVES, n | 0)));
+const LIVES = 3, MAX_LIVES = 5; // في مراحل النجاة للاعب خمس أرواح لأن الجميع يقصده
+const hearts = (n) => '❤️'.repeat(Math.max(0, Math.min(MAX_LIVES, n | 0)));
 const MAX_PLAYERS = 8;
 const $ = (id) => document.getElementById(id);
 const AR = (n) => String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
@@ -220,12 +221,15 @@ const S = {
   lastLap: 1, resultsShown: false, resultsT: 0,
   camShake: 0, demoCamT: 0, demoFocus: 0,
   // نوع اللعب الفردي: سباق، كأس، ضد الوقت، معركة
-  play: ['race', 'cup', 'time', 'arena'].includes(localStorageGet('rimal-play')) ? localStorageGet('rimal-play') : 'race',
-  cupId: 'sands',
+  play: ['trip', 'race', 'cup', 'time', 'arena'].includes(localStorageGet('rimal-play')) ? localStorageGet('rimal-play') : 'race',
+  cupId: 'sands', stageId: '',
   run: { type: 'race' }, // الجولة الجارية (وفيها حالة الكأس أو ضد الوقت)
   introT: 0, got: 0, rewarded: true, lapT: 0, laps: [], lastPos: -1,
 };
 const myId = () => (S.solo ? 'me' : net.id);
+// مرحلة الرحلة الجارية، وهل الجولة ضد الوقت (وحدها أو ضمن مرحلة)
+const stageNow = () => (S.solo && !S.demo && S.run.type === 'stage' ? S.run.st : null);
+const isTime = () => S.solo && (S.run.type === 'time' || (S.run.type === 'stage' && S.run.st.goal === 'time'));
 const isFlag = () => isBattle() && S.cur.bmode === 'flag';
 const GSPEED = { slow: 0.65, normal: 0.8, fast: 1 };
 // سرعة المعركة ثابتة وهادئة للجميع حتى ترى خصمك وتصوّب عليه
@@ -277,7 +281,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     const owned = isMe || (r.bot && (S.solo || net.isHost));
     const k = new Kart(scene, { id: r.id, name: r.name, char: r.char, owned, bot: !!r.bot, skin: cleanSkin(r.skin) });
     k.place(track, slot, roster.length);
-    k.lives = LIVES;
+    k.lives = isMe && stageNow() && S.run.st.goal === 'lives' ? MAX_LIVES : LIVES;
     if (S.cur.teams) k.setTeam(r.team >= 0 ? r.team : slot % 2);
     if (!owned) k.target = { x: k.pos.x, y: 0, z: k.pos.z, h: k.heading, sp: 0 };
     S.karts.set(r.id, k);
@@ -290,7 +294,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
   S.countdown = demo ? 0.01 : 3.9;
   S.started = false; S.raceT = 0; S.revT = 0; S.lastLap = 1;
   S.resultsShown = false;
-  S.introT = 0; S.got = 0; S.rewarded = demo; S.lapT = 0; S.laps = []; S.lastPos = -1; S.camG = S.lookG = undefined;
+  S.introT = 0; S.got = 0; S.rewarded = demo; S.turbos = S.flips = 0; S.lapT = 0; S.laps = []; S.lastPos = -1; S.camG = S.lookG = undefined;
   S.mode = demo ? S.mode : 'race';
   if (!demo) {
     showScreen(null);
@@ -312,10 +316,11 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     S.paused = false; S.resumeT = 0;
     $('pause-menu').classList.add('hidden');
     audio.startMusic(isBattle() ? 'battle' : track.course.id === 'night' ? 'canyon' : track.theme.scenery);
-    if (S.solo && S.run.type === 'time') setupTimeTrial();
+    if (isTime()) setupTimeTrial();
     // إعادة الحلبة نفسها لا تحتاج إلى اللقطة الافتتاحية مرة أخرى
-    if (!S.solo || S.lastIntro !== courseId + S.run.type) startIntro(); else showMsg(track.course.name, 'lap');
-    S.lastIntro = courseId + S.run.type;
+    const introKey = courseId + S.run.type + (S.run.st ? S.run.st.id : ''), sg = stageNow();
+    if (!S.solo || S.lastIntro !== introKey) startIntro(); else showMsg(sg ? sg.name : track.course.name, 'lap');
+    S.lastIntro = introKey; goalKey = ''; $('goal').classList.toggle('hidden', !sg); $('hud').classList.toggle('hasgoal', !!sg);
   }
 }
 
@@ -326,7 +331,9 @@ function startIntro() {
   const c = track.course, el = $('intro'), cup = S.solo && S.run.type === 'cup' ? S.run : null;
   el.querySelector('span').textContent = c.icon;
   el.querySelector('b').textContent = c.name;
-  el.querySelector('small').textContent = (cup ? `${cup.cup.name} · السباق ${AR(cup.i + 1)} من ${AR(cup.cup.courses.length)}` : S.solo && S.run.type === 'time' ? 'ضد الوقت' : c.place) + (isBattle() ? '' : ` · ${AR(LAPS)} لفات`);
+  const sg = stageNow();
+  if (sg) { el.querySelector('b').textContent = `المرحلة ${AR(STAGES.indexOf(sg) + 1)}: ${sg.name}`; el.querySelector('small').textContent = `${GOALS[sg.goal].icon} ${GOALS[sg.goal].text(sg)}`; }
+  else el.querySelector('small').textContent = (cup ? `${cup.cup.name} · السباق ${AR(cup.i + 1)} من ${AR(cup.cup.courses.length)}` : S.solo && S.run.type === 'time' ? 'ضد الوقت' : c.place) + (isBattle() ? '' : ` · ${AR(LAPS)} لفات`);
   $('intro-skip').classList.toggle('hidden', !S.solo);
 }
 function endIntro() { S.introT = 0; document.body.classList.remove('intro-on'); }
@@ -384,9 +391,49 @@ function updateCoins(k) {
 function grant(place, extra = 0, label = '') {
   if (S.rewarded) return;
   S.rewarded = true;
+  const sg = stageNow();
+  if (sg) {
+    S.run.stars = liveStars();
+    extra += stageResult(sg, S.run.stars); label = 'جائزة المرحلة';
+    showMsg(S.run.stars ? '⭐'.repeat(S.run.stars) : 'لم تتحقق المهمة', 'go');
+    if (place >= 0) audio.play(S.run.stars ? 'win' : 'lose');
+    if (S.run.stars && place > 2) fx.confetti(S.me.pos);
+  }
   const base = (PRIZE[place] || 0) + extra, sum = base + S.got;
   earn(sum); showWallet();
   $('res-reward').innerHTML = `<i class="coin"></i> <b>+${AR(sum)}</b> <small>${label || 'جائزة المركز'} ${AR(base)}${S.got ? ` · من الطريق ${AR(S.got)}` : ''}</small>`;
+}
+// النجوم حسب ما وصلت إليه حتى الآن (تُعرض أثناء اللعب وتُحسم عند النهاية)
+function liveStars() {
+  const st = S.run.st, me = S.me, pos = ranking().indexOf(me);
+  if (st.goal === 'place' || st.goal === 'lives') return Math.max(0, 3 - pos);
+  if (st.goal === 'time') return parOf(track.course.id, S.cur.gspeed).filter((p) => (me.finished ? me.finishTime : S.raceT) <= p).length;
+  if (st.goal === 'duel') { const lead = duelLead(); return lead > 0 ? reach([0, 40, 100], lead) : 0; }
+  return reach(st.n, goalCount(st));
+}
+const goalCount = (st) => (st.goal === 'coins' ? S.got : st.goal === 'drift' ? S.turbos : st.goal === 'trick' ? S.flips : S.me.hits);
+// كم متراً تسبق خصم النزال
+function duelLead() {
+  let o = null;
+  for (const k of S.karts.values()) if (k !== S.me) o = k;
+  return o ? (o.finished && !S.me.finished ? -1 : (Math.min(S.me.prog, LAPS * track.N) - Math.min(o.prog, LAPS * track.N)) / track.N * track.length) : 0;
+}
+let goalKey = '';
+function updateGoal() {
+  const st = stageNow();
+  if (!st || S.me.finished && S.rewarded) return;
+  const g = GOALS[st.goal], n = S.started ? liveStars() : 0;
+  let txt = '';
+  if (st.n) { const v = goalCount(st); txt = `${AR(v)}/${AR(st.n[Math.min(2, n)])}`; }
+  else if (st.goal === 'time') txt = fmtTime(parOf(track.course.id, S.cur.gspeed)[Math.max(0, 3 - Math.max(1, n))]).slice(0, -3);
+  else if (st.goal === 'duel') { const d = Math.round(duelLead()); txt = !S.started || S.raceT < 2 ? 'نزال' : `${d >= 0 ? '+' : '−'}${AR(Math.abs(d))}م`; }
+  const key = txt + n;
+  if (key === goalKey) return;
+  const el = $('goal');
+  // وميض عند كسب نجمة جديدة
+  if (goalKey && st.n && n > +goalKey.slice(-1)) { toast('⭐ نجمة!'); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+  goalKey = key;
+  el.innerHTML = `${g.icon} <b>${txt}</b> <span class="stars">${starRow(n)}</span>`;
 }
 function showWallet() { document.querySelectorAll('.wallet-n').forEach((e) => { e.textContent = AR(progress.wallet); }); }
 
@@ -624,11 +671,12 @@ function driveSound(me, inp, dt) {
 function onMyEvents(ev) {
   if (ev.land) { audio.play('land'); fx.land(S.me.pos); S.camShake = Math.max(S.camShake || 0, Math.min(0.22, ev.land * 0.16)); }
   if (ev.trickStart) { audio.play('trick'); S.me.cheer = 0.5; S.tricks = (S.tricks || 0) + 1; if (S.tricks === 1) localStorageSet('rimal-tricks', '1'); }
-  if (ev.trick) { toast('حركة رائعة! ✨'); audio.play('boost'); }
+  if (ev.trick) { S.flips++; toast('حركة رائعة! ✨'); audio.play('boost'); }
   if (S.me.bigAir && !S.airHint && !S.tricks && localStorageGet('rimal-tricks') !== '1') { S.airHint = true; toast(input.isTouch ? 'اضغط «انجراف» وأنت في الهواء!' : 'اضغط المسافة وأنت في الهواء!'); }
   if (ev.hop) audio.play('hop');
   if (ev.jump) { audio.play('boost'); S.camShake = 0.1; }
   if (ev.driftLvl) audio.play('lvl');
+  if (ev.driftBoost) S.turbos++;
   if (ev.driftBoost || ev.pad) { audio.play('boost'); S.camShake = 0.15; }
   if (ev.wall && !(S.wallT > S.raceT)) { S.wallT = S.raceT + 0.5; if (Math.abs(S.me.speed) > 12) { audio.play('wall'); S.camShake = Math.max(S.camShake || 0, 0.12); } }
 }
@@ -713,7 +761,7 @@ function checkBattleEnd(dt, rank) {
     showMsg(win === S.me ? 'فزت بالمعركة! 🏆' : `الفائز: ${win.name}`, 'go');
   }
   const won = S.cur.teams ? winningTeam() === S.me.team : ranking()[0] === S.me;
-  audio.play(won ? 'win' : 'lose');
+  if (!stageNow()) audio.play(won ? 'win' : 'lose');
   if (won) { fx.confetti(S.me.pos); S.me.cheer = 60; }
   grant(S.cur.teams ? (won ? 0 : 3) : ranking().indexOf(S.me));
   S.resultsT = 2.5;
@@ -1080,10 +1128,10 @@ function checkLap(k) {
     if (k === S.me) {
       S.laps.push(S.raceT - S.lapT);
       const pos = ranking().indexOf(k);
-      if (S.solo && S.run.type === 'time') finishTime(k);
+      if (isTime()) finishTime(k);
       else {
         showMsg(pos === 0 ? 'مبروك! المركز الأول 🏆' : `المركز ${ORD[pos]}`, 'go');
-        audio.play(pos < 3 ? 'win' : 'lose');
+        if (!stageNow()) audio.play(pos < 3 ? 'win' : 'lose');
         if (pos < 3) { fx.confetti(k.pos); k.cheer = 60; }
         grant(pos);
       }
@@ -1246,7 +1294,7 @@ function updateHUD(rank, dt) {
   if (!me) return;
   const battle = isBattle();
   if (battle) {
-    $('lap').innerHTML = isPoints() ? `🎯 ${AR(me.hits)} / ${AR(POINTS_TO_WIN)}` : isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(LIVES - Math.max(0, Math.min(LIVES, me.lives)));
+    $('lap').innerHTML = isPoints() ? `🎯 ${AR(me.hits)} / ${AR(POINTS_TO_WIN)}` : isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(Math.max(0, (stageNow() ? MAX_LIVES : LIVES) - me.lives));
     $('time').textContent = fmtTime(Math.max(0, S.battleT)).slice(0, -3);
   } else {
     const lap = Math.min(LAPS, Math.max(1, Math.floor(me.prog / track.N) + 1));
@@ -1263,7 +1311,8 @@ function updateHUD(rank, dt) {
     if (S.lastPos >= 0 && S.started && !me.finished && !battle && S.raceT > 2) { el.classList.remove('up', 'down'); void el.offsetWidth; el.classList.add(pos < S.lastPos ? 'up' : 'down'); audio.play(pos < S.lastPos ? 'up' : 'down'); }
     S.lastPos = pos;
   }
-  const solo1 = S.solo && S.run.type === 'time';
+  const solo1 = isTime();
+  updateGoal();
   $('pos').classList.toggle('hidden', solo1); $('coins').classList.toggle('hidden', battle);
   if (coinKey !== me.coins) { const el = $('coins'); el.lastElementChild.textContent = AR(me.coins); el.classList.toggle('full', me.coins >= MAX_COINS); el.classList.remove('pop'); void el.offsetWidth; if (me.coins > coinKey) el.classList.add('pop'); coinKey = me.coins; }
   // السلاح
@@ -1379,8 +1428,10 @@ function showResults() {
   $('results').classList.remove('hidden');
   const host = S.solo || net.isHost;
   $('res-again').classList.toggle('hidden', !host);
-  const cup = S.solo && S.run.type === 'cup' ? S.run : null;
-  $('res-again').textContent = !S.solo ? 'العودة إلى الغرفة' : cup ? (cup.i + 1 < cup.cup.courses.length ? `السباق التالي (${AR(cup.i + 2)}/${AR(cup.cup.courses.length)}) ▶` : 'حفل التتويج 🏆') : S.run.type === 'time' ? 'حاول مرة أخرى ↻' : isBattle() ? 'معركة جديدة' : 'سباق جديد';
+  const cup = S.solo && S.run.type === 'cup' ? S.run : null, sg = stageNow(), got = sg ? S.run.stars || 0 : 0, last = sg === STAGES[STAGES.length - 1];
+  $('res-stars').classList.toggle('hidden', !sg); $('res-retry').classList.toggle('hidden', !sg || !got || got > 2);
+  if (sg) $('res-stars').innerHTML = `<span class="stars big">${starRow(got)}</span><small>${got ? (last ? 'أكملت الرحلة! أنت بطل الأبطال 👑' : `أنجزت المرحلة ${AR(STAGES.indexOf(sg) + 1)}: ${sg.name}`) : GOALS[sg.goal].text(sg)}</small>`;
+  $('res-again').textContent = !S.solo ? 'العودة إلى الغرفة' : sg ? (!got ? 'حاول مرة أخرى ↻' : last ? 'خريطة الرحلة 🗺️' : 'المرحلة التالية ▶') : cup ? (cup.i + 1 < cup.cup.courses.length ? `السباق التالي (${AR(cup.i + 2)}/${AR(cup.cup.courses.length)}) ▶` : 'حفل التتويج 🏆') : S.run.type === 'time' ? 'حاول مرة أخرى ↻' : isBattle() ? 'معركة جديدة' : 'سباق جديد';
   $('res-wait').classList.toggle('hidden', host);
 }
 
@@ -1389,7 +1440,7 @@ function renderResults(rank) {
   resT -= 1 / 60;
   if (resT > 0) return;
   resT = 0.5;
-  if (S.solo && S.run.type === 'time') { if (S.run.done) $('res-list').innerHTML = S.run.done; return; }
+  if (isTime()) { if (S.run.done) $('res-list').innerHTML = S.run.done; return; }
   if (S.solo && S.run.type === 'cup') {
     // جدول الكأس: نقاط هذا السباق والمجموع
     const pts = S.run.pts, tot = rank.map((k, i) => ({ k, add: CUP_POINTS[i] || 0, sum: (pts[k.id] || 0) + (CUP_POINTS[i] || 0) })).sort((a, b) => b.sum - a.sum || b.add - a.add);
@@ -1506,9 +1557,10 @@ function initMenu() {
   $('btn-solo').onclick = () => {
     readName(); audio.init();
     const kind = S.play === 'arena' ? 'arena' : 'race';
-    if (courseById(S.courseId).kind !== kind) S.courseId = COURSES.find((c) => c.kind === kind).id;
+    if (S.play === 'trip') pickStage(); else if (courseById(S.courseId).kind !== kind) S.courseId = COURSES.find((c) => c.kind === kind).id;
     showScreen('select');
     renderCoursePicker($('solo-courses'), false);
+    showStage();
   };
   $('select-go').onclick = () => startSolo();
   $('pod-menu').onclick = () => leaveToMenu();
@@ -1543,10 +1595,15 @@ function initMenu() {
   buildDiffPicker();
   $('res-menu').onclick = leaveToMenu;
   $('res-again').onclick = () => {
+    const sg = stageNow();
     if (S.solo && S.run.type === 'cup') nextCup();
-    else if (S.solo) startSolo();
+    else if (sg && S.run.stars) {
+      const nx = STAGES[STAGES.indexOf(sg) + 1];
+      if (nx) { S.stageId = nx.id; startSolo(); } else { leaveToMenu(); $('btn-solo').click(); }
+    } else if (S.solo) startSolo();
     else { S.racing = false; enterLobby(); broadcastLobby(); }
   };
+  $('res-retry').onclick = startSolo;
   $('lobby-leave').onclick = leaveToMenu;
   $('lobby-start').onclick = hostStart;
   $('bots').oninput = () => { S.botCount = +$('bots').value; $('bots-n').textContent = AR(S.botCount); broadcastLobby(); };
@@ -1574,6 +1631,14 @@ function startSolo() {
   if (S.play === 'cup') {
     S.run = { type: 'cup', cup: CUPS.find((c) => c.id === S.cupId) || CUPS[0], i: 0, pts: {}, roster: grid() };
     return cupRace();
+  }
+  if (S.play === 'trip') {
+    const st = STAGES.find((s, i) => s.id === S.stageId && isOpen(i)) || nextStage(), duel = st.goal === 'duel';
+    S.stageId = st.id; S.courseId = st.course;
+    S.run = { type: 'stage', st, stars: 0 };
+    const opts = { teams: false, bmode: st.goal === 'lives' ? 'lives' : 'points', gspeed: S.gspeed };
+    const arena = courseById(st.course).kind === 'arena';
+    return startRace(assignTeams(st.goal === 'time' ? [me] : duel ? [...botRoster([me], 1), me] : arena ? [me, ...botRoster([me], 5)] : grid(), false), false, st.course, opts);
   }
   const course = S.play === 'time' && courseById(S.courseId).kind !== 'race' ? 'desert' : S.courseId;
   if (S.play === 'time') {
@@ -1629,28 +1694,45 @@ function finishTime(k) {
     + (goal >= 0 ? row(['🥇', '🥈', '🥉'][goal], ['الهدف التالي', fmtTime(par[goal])]) : '');
 }
 
+function showStage() {
+  const sel = S.play === 'trip' && document.querySelector('#solo-courses .stage.sel');
+  if (sel && S.stageId !== STAGES[0].id) sel.scrollIntoView({ block: 'center' });
+}
+// أول مرحلة لم تُنجز هي المختارة عند فتح الرحلة
+function pickStage() {
+  const i = STAGES.findIndex((s) => s.id === S.stageId);
+  if (i < 0 || !isOpen(i) || starsOf(S.stageId)) S.stageId = nextStage().id;
+  selectCourse(STAGES.find((s) => s.id === S.stageId).course);
+}
 // بطاقات اختيار الحلبة (سباق / معركة)
 function renderCoursePicker(el, readonly) {
   const cur = courseById(S.courseId), solo = el.id === 'solo-courses';
   // في الغرفة: سباق أو معركة. وفي اللعب الفردي أيضاً الكأس وضد الوقت
-  const tab = solo ? S.play : cur.kind, arena = tab === 'arena';
-  const T = [['race', '🏁 سباق'], ['cup', '🏆 كأس'], ['time', '⏱️ ضد الوقت'], ['arena', '⚔️ معركة']].filter((t) => solo || t[0] === 'race' || t[0] === 'arena');
+  const tab = solo ? S.play : cur.kind, arena = tab === 'arena', trip = tab === 'trip';
+  const T = [['trip', '🗺️ الرحلة'], ['race', '🏁 سباق'], ['cup', '🏆 كأس'], ['time', '⏱️ ضد الوقت'], ['arena', '⚔️ معركة']].filter((t) => solo || t[0] === 'race' || t[0] === 'arena');
   let html = readonly ? '' : `<div class="ptabs n${T.length}">${T.map(([k, n]) => `<button class="ptab ${tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>`;
   // خيارات اللعب
   const flagMode = arena && S.bmode === 'flag';
   const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
   let opts = arena ? optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag']])
     : optRow('سرعة السباق', [['gspeed', 'slow', '🐢 هادئة', S.gspeed === 'slow'], ['gspeed', 'normal', '🚗 عادية', S.gspeed === 'normal'], ['gspeed', 'fast', '🚀 سريعة', S.gspeed === 'fast']]);
-  if (solo && tab !== 'time') opts += optRow('المنافسون', [['diff', 'easy', '😊 سهل', S.diff === 'easy'], ['diff', 'normal', '🙂 متوسط', S.diff === 'normal'], ['diff', 'hard', '😈 صعب', S.diff === 'hard']]);
+  if (solo && tab !== 'time' && !trip) opts += optRow('المنافسون', [['diff', 'easy', '😊 سهل', S.diff === 'easy'], ['diff', 'normal', '🙂 متوسط', S.diff === 'normal'], ['diff', 'hard', '😈 صعب', S.diff === 'hard']]);
   if (tab === 'race' || arena) opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
   if (arena && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
   if (arena && S.bmode === 'lives') opts += `<p class="phint">❤️ لكل متسابق ${AR(LIVES)} أرواح. كل إصابة تُفقده روحاً، وآخر من يبقى يفوز.</p>`;
   if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
   else if (S.teams && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
+  if (trip) opts += `<p class="phint">🗺️ مراحل تأخذك من الكثبان إلى مدينة المستقبل، ولكل مرحلة هدف. نجمة واحدة تفتح المرحلة التالية، وكل نجمة جديدة بـ١٥ ديناراً. <b class="starsum">⭐ ${AR(totalStars())}/${AR(MAX_STARS)}</b></p>`;
   if (tab === 'cup') opts += '<p class="phint">🏆 سباقات متتالية تجمع فيها النقاط: ١٠ للأول ثم ٨ و٦ و٥ و٤ و٣، وفي النهاية حفل تتويج وجائزة كبيرة.</p>';
   if (tab === 'time') opts += '<p class="phint">⏱️ وحدك في الحلبة مع ٣ بُسُط ريح. تسابق شبح أفضل محاولة لك، واكسر أزمنة الميداليات.</p>';
   html += `<div class="popts-box">${opts}</div><div class="pcards">`;
-  if (tab === 'cup') {
+  if (trip) {
+    html += STAGES.map((st, i) => {
+      const c = courseById(st.course), open = isOpen(i), n = starsOf(st.id);
+      return `<button class="pcard stage ${st.id === S.stageId ? 'sel' : ''} ${open ? '' : 'locked'} ${st.boss ? 'boss' : ''}" data-stage="${st.id}" style="--a:${c.card[0]};--b:${c.card[1]}" ${open ? '' : 'disabled'}><span class="num">${open ? AR(i + 1) : '🔒'}</span>
+      <span class="ptxt"><b>${st.name}</b><small>${c.icon} ${c.name}</small><em>${open ? `${GOALS[st.goal].icon} ${GOALS[st.goal].text(st)}` : 'احصل على نجمة من المرحلة السابقة لتفتحها'}</em></span><span class="stars">${open ? starRow(n) : ''}</span></button>`;
+    }).join('');
+  } else if (tab === 'cup') {
     html += CUPS.map((c) => `<button class="pcard ${c.id === S.cupId ? 'sel' : ''}" data-cup="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}"><span class="pic">${c.icon}</span>
       <span class="ptxt"><b>${c.name}</b><small>${AR(c.courses.length)} سباقات</small><em>${c.courses.map((i) => courseById(i).name).join(' ← ')}</em></span><span class="medal">${progress.cups[c.id] ? ['🥇', '🥈', '🥉'][progress.cups[c.id] - 1] : ''}</span></button>`).join('');
   } else {
@@ -1674,16 +1756,17 @@ function renderCoursePicker(el, readonly) {
   el.querySelectorAll('.ptab').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.tab, kind = k === 'arena' ? 'arena' : 'race';
     if (solo) { S.play = k; localStorageSet('rimal-play', k); }
-    if (courseById(S.courseId).kind !== kind) selectCourse(COURSES.find((c) => c.kind === kind).id);
+    if (k === 'trip') pickStage(); else if (courseById(S.courseId).kind !== kind) selectCourse(COURSES.find((c) => c.kind === kind).id);
     renderCoursePicker(el, readonly);
+    if (solo) showStage();
     audio.init(); audio.play('click');
   }));
   el.querySelectorAll('.pcard').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.cup) { S.cupId = b.dataset.cup; selectCourse(CUPS.find((c) => c.id === S.cupId).courses[0]); } else selectCourse(b.dataset.id);
+    if (b.dataset.stage) { S.stageId = b.dataset.stage; selectCourse(STAGES.find((s) => s.id === S.stageId).course); } else if (b.dataset.cup) { S.cupId = b.dataset.cup; selectCourse(CUPS.find((c) => c.id === S.cupId).courses[0]); } else selectCourse(b.dataset.id);
     renderCoursePicker(el, readonly);
     audio.init(); audio.play('click');
   }));
-  if (solo) $('select-go').textContent = tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
+  if (solo) $('select-go').textContent = trip ? 'ابدأ المرحلة! 🗺️' : tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
 }
 
 function selectCourse(id) {
@@ -1730,7 +1813,7 @@ function updateSoundLabels() {
 
 // صعوبة المنافسين الآليين: تحدد سرعتهم (في اللعب الجماعي يُطبَّق إعداد المضيف)
 const DIFF = { easy: [0.86, 0.05], normal: [0.93, 0.06], hard: [1.0, 0.05] };
-function botSkill() { const [b, r] = DIFF[S.diff] || DIFF.normal; return b + Math.random() * r; }
+function botSkill() { const sg = stageNow(); if (sg && sg.skill) return sg.skill; const [b, r] = DIFF[sg ? sg.diff : S.diff] || DIFF.normal; return b + Math.random() * r; }
 function buildDiffPicker() {
   document.querySelectorAll('#diff .ctl-opt').forEach((b) => {
     b.classList.toggle('sel', b.dataset.d === S.diff);
@@ -1791,7 +1874,7 @@ function setPause(on, by = S.name, remote = false) {
     $('pause-settings').appendChild($('settings-block'));
     buildSpeedPicker();
     $('pause-restart').classList.toggle('hidden', !S.solo || S.run.type === 'cup');
-    if (S.run.type === 'time') $('gsp-box').classList.add('hidden');
+    if (isTime()) $('gsp-box').classList.add('hidden');
     $('pause-menu').classList.remove('hidden');
     audio.quiet();
     input.resetTouch();
