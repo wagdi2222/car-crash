@@ -429,7 +429,7 @@ export function addLights(group, lamps, night) {
   const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
   const pool = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: glowTexture(), color: new THREE.Color(0xff9a3c), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), lamps.length);
   const m = new THREE.Matrix4();
-  lamps.forEach((l, i) => { const s = 9 + l.y * 2.4; m.makeScale(s, 1, s).setPosition(l.x, 0.11, l.z); pool.setMatrixAt(i, m); });
+  lamps.forEach((l, i) => { const s = 9 + (l.y - (l.g || 0)) * 2.4; m.makeScale(s, 1, s).setPosition(l.x, 0.14 + (l.g || 0), l.z); pool.setMatrixAt(i, m); });
   pool.frustumCulled = false; pool.userData.keep = true; pool.userData.hiOnly = true; pool.renderOrder = 1;
   group.add(pool);
 }

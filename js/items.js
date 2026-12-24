@@ -1,5 +1,6 @@
 // الأسلحة والقدرات وصناديق الفوانيس
 import * as THREE from '../lib/three.module.min.js';
+import { FXG } from './fx.js';
 
 export const ITEMS = {
   missile: { name: 'صاروخ الصقر', icon: '🦅', tip: 'صاروخ يلاحق المنافس الذي أمامك' },
@@ -72,7 +73,7 @@ export class Boxes {
       m.position.copy(p);
       m.rotation.set(0.5, i, 0.5);
       scene.add(m);
-      return { m, p, active: true, t: 0 };
+      return { m, p, g: FXG.at(p.x, p.z), active: true, t: 0 };
     });
   }
   dispose() {
@@ -83,7 +84,7 @@ export class Boxes {
     for (const b of this.list) {
       if (!b.active) { b.t -= dt; if (b.t <= 0) { b.active = true; b.m.visible = true; b.m.scale.setScalar(0.01); } continue; }
       b.m.rotation.y += dt * 1.5;
-      b.m.position.y = b.p.y + Math.sin(performance.now() / 400 + b.p.x) * 0.3;
+      b.m.position.y = b.g + b.p.y + Math.sin(performance.now() / 400 + b.p.x) * 0.3;
       if (b.m.scale.x < 1) b.m.scale.setScalar(Math.min(1, b.m.scale.x + dt * 3));
     }
   }
@@ -178,7 +179,7 @@ export class Projectiles {
     if (this.list.has(d.id)) return;
     const m = projMesh(d.type);
     const p = { ...d, pos: new THREE.Vector3(d.x, d.type === 'oil' ? 0 : d.type === 'meteor' ? 14 : 1, d.z), age: 0, idx: -1, mesh: m };
-    m.position.copy(p.pos);
+    m.position.set(p.pos.x, p.pos.y + FXG.at(d.x, d.z), p.pos.z);
     this.scene.add(m);
     this.list.set(d.id, p);
   }
@@ -286,7 +287,7 @@ export class Projectiles {
       } else if (p.type !== 'oil' && p.type !== 'meteor' && p.type !== 'fake') {
         if (this.track.blocked(p.pos, p)) gone.push(p.id);
       }
-      p.mesh.position.copy(p.pos);
+      p.mesh.position.set(p.pos.x, p.pos.y + FXG.at(p.pos.x, p.pos.z), p.pos.z);
     }
     for (const id of gone) this.remove(id, true);
   }

@@ -1,0 +1,50 @@
+// التقدّم المحفوظ على الجهاز: الدنانير، ومشتريات المرآب، والكؤوس، والأرقام القياسية، وسيارة الشبح
+import { localStorageGet, localStorageSet } from './audio.js';
+import { PAINTS, FLAMES } from './kart.js';
+
+export const CUPS = [
+  { id: 'sands', name: 'كأس الرمال', icon: '🏜️', courses: ['desert', 'canyon', 'hajar'], card: ['#f3a65a', '#7a2f5a'] },
+  { id: 'nights', name: 'كأس الليالي', icon: '🌙', courses: ['coast', 'souq', 'night'], card: ['#3f6fd0', '#1d1240'] },
+  { id: 'grand', name: 'الكأس الكبرى', icon: '👑', courses: ['desert', 'coast', 'canyon', 'souq', 'hajar', 'night'], card: ['#e0a520', '#6b2a0c'] },
+];
+export const CUP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
+export const PRIZE = [40, 28, 20, 14, 10, 8, 6, 5]; // دنانير حسب المركز
+
+const load = () => { try { return JSON.parse(localStorageGet('rimal-prog')) || {}; } catch (e) { return {}; } };
+const P = load();
+const arr = (a, n) => (Array.isArray(a) ? a.filter((i) => Number.isInteger(i) && i >= 0 && i < n) : []);
+export const progress = {
+  wallet: Math.max(0, P.w | 0),
+  paints: new Set([0, ...arr(P.p, PAINTS.length)]), flames: new Set([0, ...arr(P.f, FLAMES.length)]),
+  paint: 0, flame: 0,
+  cups: P.c && typeof P.c === 'object' ? P.c : {}, records: P.r && typeof P.r === 'object' ? P.r : {},
+};
+if (progress.paints.has(P.sp)) progress.paint = P.sp;
+if (progress.flames.has(P.sf)) progress.flame = P.sf;
+export function save() {
+  const g = progress;
+  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, c: g.cups, r: g.records }));
+}
+export const skin = () => [progress.paint, progress.flame];
+// ما يصل من الشبكة يُتحقق منه قبل استخدامه
+export const cleanSkin = (s) => (Array.isArray(s) ? [PAINTS[s[0]] ? s[0] | 0 : 0, FLAMES[s[1]] ? s[1] | 0 : 0] : [0, 0]);
+export function earn(n) { progress.wallet += n; save(); }
+export function buy(kind, i) {
+  const list = kind === 'paint' ? PAINTS : FLAMES, own = kind === 'paint' ? progress.paints : progress.flames;
+  if (!own.has(i)) { if (progress.wallet < list[i].price) return false; progress.wallet -= list[i].price; own.add(i); }
+  progress[kind] = i; save(); return true;
+}
+// أفضل مركز في الكأس (١ ذهب، ٢ فضة، ٣ برونز)
+export function cupResult(id, place) { if (place <= 3 && !(progress.cups[id] <= place)) { progress.cups[id] = place; save(); } }
+
+// تسجيل الشبح: [س، ص، ع، الاتجاه] كل عُشر ثانية، بأعداد صحيحة لتصغير الحجم
+export class GhostRec {
+  constructor() { this.a = []; this.t = 0; }
+  add(dt, k) { this.t -= dt; if (this.t > 0) return; this.t += 0.1; this.a.push(Math.round(k.pos.x * 10), Math.round(k.y * 10), Math.round(k.pos.z * 10), Math.round(k.heading * 100)); }
+}
+export function ghostAt(a, t) {
+  const n = a.length / 4, u = Math.max(0, Math.min(n - 1.001, t * 10)), i = Math.floor(u) * 4, f = u - Math.floor(u), L = (k) => a[i + k] + (a[i + 4 + k] - a[i + k]) * f;
+  return n < 2 ? null : { x: L(0) / 10, y: L(1) / 10, z: L(2) / 10, h: L(3) / 100, end: t * 10 >= n - 1 };
+}
+export const loadGhost = (key) => { try { const g = JSON.parse(localStorageGet('rimal-ghost-' + key)); return g && Array.isArray(g.a) && g.a.length > 40 ? g : null; } catch (e) { return null; } };
+export const saveGhost = (key, char, sk, a) => localStorageSet('rimal-ghost-' + key, JSON.stringify({ char, skin: sk, a }));

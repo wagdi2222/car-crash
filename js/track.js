@@ -1,18 +1,29 @@
 // حلبة السباق: منحنى مغلق + الطريق + بيئة المكان وديكوره
 import * as THREE from '../lib/three.module.min.js';
 import { rng, canvasTex, textTexture, Builder } from './scenery.js';
+import { HeightField, roadHeights } from './terrain.js';
 import { U, kinded, tiered, skyMaterial, waterMat, horizonTerrain } from './gfx.js';
 
 export const ROAD_W = 24;
 export const LIMIT = ROAD_W / 2 + 13; // حدود الحلبة الجانبية
 
 // السماء والإضاءة والأرض: مشتركة بين حلبات السباق وساحات المعركة
-export function buildEnvironment(group, scene, theme, seed) {
+// مستطيل أو دائرة واسعة في وسطها فراغ. الطبقات الضخمة المتراكبة بفارق سنتيمترات تومض على بعض المعالجات،
+// لذلك نفرغ ما تحت الساحة بدل رسم طبقة فوق أخرى. h: {R} أو {x, z0, z1}
+export function holedPlane(x, z0, z1, h) {
+  const rect = (T, X, a, b) => { const s = new T(); s.moveTo(-X, -b); s.lineTo(X, -b); s.lineTo(X, -a); s.lineTo(-X, -a); s.closePath(); return s; };
+  const s = rect(THREE.Shape, x, z0, z1);
+  if (h.R) { const c = new THREE.Path(); c.absarc(0, 0, h.R, 0, Math.PI * 2, true); s.holes.push(c); } else s.holes.push(rect(THREE.Path, h.x, h.z0, h.z1));
+  return new THREE.ShapeGeometry(s, 48);
+}
+
+export function buildEnvironment(group, scene, theme, seed, hole) {
   const s = theme.sky;
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1400, 48, 24), skyMaterial(theme));
   sky.frustumCulled = false;
   sky.renderOrder = 1; // تُرسم بعد الأرض والمباني فلا نحسب ما تحجبه
+  sky.userData.h = true;
   group.add(sky);
 
   scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1], theme.fog[2]);
@@ -37,14 +48,15 @@ export function buildEnvironment(group, scene, theme, seed) {
   const r = rng(seed);
   const gd = theme.ground;
   const groundMat = theme.water ? waterMat(theme.water) : kinded(new THREE.MeshLambertMaterial({ color: gd.base }), 'sand');
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), groundMat);
+  const ground = new THREE.Mesh(hole ? holedPlane(1500, -1500, 1500, hole) : new THREE.PlaneGeometry(3000, 3000, 24, 24), groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.05;
+  ground.position.y = -0.05; ground.userData.h = true;
   group.add(ground);
 
   if (theme.dunes) {
     const style = theme.scenery === 'canyon' || theme.layout === 'rocks' ? 'canyon' : theme.scenery === 'mountain' ? 'mountain' : 'desert';
-    group.add(horizonTerrain(style, theme.dunes, r));
+    const hz = horizonTerrain(style, theme.dunes, r); hz.userData.h = true;
+    group.add(hz);
   }
   return { sky, sun };
 }
@@ -72,8 +84,12 @@ export class Track {
     this.group = new THREE.Group();
     scene.add(this.group);
     const seed = course.id.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0;
+    // التضاريس: ارتفاع الطريق والأرض المحيطة به
+    this.H = roadHeights(course.hills, this.N);
+    const sc = this.theme.scenery;
+    this.field = new HeightField(this, this.H, LIMIT + 4, { dunes: sc === 'desert' ? 3.2 : sc === 'canyon' ? 2.5 : sc === 'mountain' ? 5 : 0, low: this.theme.water ? -2.5 : -1 });
     this.env = buildEnvironment(this.group, scene, this.theme, seed);
-    if (this.theme.water) this.buildIsland();
+    this.sandMat = kinded(new THREE.MeshLambertMaterial({ color: this.theme.ground.base, side: THREE.DoubleSide }), 'sand');
     this.buildRoad();
     this.buildStartGate();
     this.buildFestival();
@@ -87,6 +103,24 @@ export class Track {
       const p = this.points[i], r = this.rights[i];
       for (const lat of [-8, -2.7, 2.7, 8]) this.boxSpots.push(new THREE.Vector3(p.x + r.x * lat, 1.4, p.z + r.z * lat));
     }
+    this.raise();
+    const land = this.field.mesh(this.sandMat);
+    land.userData.h = land.userData.keep = land.userData.noShadow = true;
+    this.group.add(land);
+  }
+
+  // ارتفاع الأرض عند أي نقطة
+  ground(x, z) { return this.field.at(x, z); }
+
+  // رفع الديكور كله إلى مستوى الأرض تحته
+  raise() {
+    const f = this.field, y = (x, z, r) => Math.max(0, f.low(x, z, r)), e = 13;
+    for (const o of this.group.children) {
+      if (o.userData.h || o.isLight && !o.isPointLight || o === this.env.sun.target) continue;
+      if (o.isInstancedMesh) { const a = o.instanceMatrix.array; for (let i = 0; i < o.count; i++) a[i * 16 + e] += y(a[i * 16 + 12], a[i * 16 + 14], 0.3); o.computeBoundingSphere(); }
+      else o.position.y += y(o.position.x, o.position.z, o.userData.r || 3);
+    }
+    for (const l of this.b.lamps) { l.g = y(l.x, l.z, 3); l.y += l.g; }
   }
 
   // ---------- واجهة موحّدة يستخدمها الكارت والمقذوفات ----------
@@ -186,7 +220,7 @@ export class Track {
     for (let i = 0; i <= N; i++) {
       const k = i % N, p = this.points[k], r = this.rights[k];
       if (i > 0) v += this.points[(i - 1) % N].distanceTo(p) / tile;
-      pos.push(p.x + r.x * a, y, p.z + r.z * a, p.x + r.x * b, y2, p.z + r.z * b);
+      pos.push(p.x + r.x * a, y + this.H[k], p.z + r.z * a, p.x + r.x * b, y2 + this.H[k], p.z + r.z * b);
       uv.push(0, v, 1, v);
       if (i < N) { const q = i * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
     }
@@ -196,22 +230,17 @@ export class Track {
     g.setIndex(idx);
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat);
+    m.userData.h = true;
     this.group.add(m);
     return m;
   }
 
-  buildIsland() {
-    const sand = this.theme.ground;
-    const mat = kinded(new THREE.MeshLambertMaterial({ color: sand.base, side: THREE.DoubleSide }), 'sand');
-    this.ribbon(-(LIMIT + 45), LIMIT + 45, 0.0, mat);
-    // خط الشاطئ الفاتح
-    const foam = new THREE.MeshBasicMaterial({ color: 0xbfeaf5, side: THREE.DoubleSide, transparent: true, opacity: 0.7 });
-    this.ribbon(LIMIT + 45, LIMIT + 48, -0.02, foam);
-    this.ribbon(-(LIMIT + 48), -(LIMIT + 45), -0.02, foam);
-  }
-
   buildRoad() {
     const N = this.N, th = this.theme;
+    // كتفا الطريق الرمليان حتى الجدار
+    // شريط لكل جانب: لو مرّا تحت الطريق لظهر الرمل فوقه عند المنعطفات المائلة
+    this.ribbon(-(LIMIT + 1.5), -ROAD_W / 2 + 0.3, -0.03, this.sandMat);
+    this.ribbon(ROAD_W / 2 - 0.3, LIMIT + 1.5, -0.03, this.sandMat);
     const roadTex = roadTexture(th);
     const pos = [], uv = [], idx = [];
     let v = 0;
@@ -219,7 +248,7 @@ export class Track {
     for (let i = 0; i <= N; i++) {
       const k = i % N, p = this.points[k], r = this.rights[k];
       if (i > 0) v += this.points[(i - 1) % N].distanceTo(p) / 24;
-      pos.push(p.x - r.x * hw, 0.02, p.z - r.z * hw, p.x + r.x * hw, 0.02, p.z + r.z * hw);
+      pos.push(p.x - r.x * hw, 0.02 + this.H[k], p.z - r.z * hw, p.x + r.x * hw, 0.02 + this.H[k], p.z + r.z * hw);
       uv.push(0, v, 1, v);
       if (i < N) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
     }
@@ -228,7 +257,8 @@ export class Track {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    this.group.add(new THREE.Mesh(geo, tiered(kinded(new THREE.MeshStandardMaterial({ map: roadTex, roughness: th.scenery === 'souq' ? 0.55 : 0.82, metalness: 0, envMapIntensity: 0.55, side: THREE.DoubleSide }), 'road'), 'medium')));
+    const road = new THREE.Mesh(geo, tiered(kinded(new THREE.MeshStandardMaterial({ map: roadTex, roughness: th.scenery === 'souq' ? 0.55 : 0.82, metalness: 0, envMapIntensity: 0.55, side: THREE.DoubleSide }), 'road'), 'medium'));
+    road.userData.h = true; this.group.add(road);
 
     // حواف مخططة مرتفعة قليلاً، بحدود واضحة بين اللونين وآثار إطارات
     const css = (c) => '#' + new THREE.Color(c).getHexString();
@@ -256,7 +286,7 @@ export class Track {
         g.fillStyle = 'rgba(15,8,2,.5)'; g.fillRect(x, q * bh + bh - 3, 64, 3); g.fillRect(x + 61, q * bh, 3, bh);
       }
     });
-    wallTex.wrapS = THREE.RepeatWrapping;
+    wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
     const wallMat = new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.DoubleSide });
     const capMat = new THREE.MeshLambertMaterial({ color: th.wall.top, side: THREE.DoubleSide });
     for (const s of [-1, 1]) {
@@ -267,8 +297,8 @@ export class Track {
           const k = i % N, p = this.points[k], r = this.rights[k];
           if (i > 0) u += this.points[(i - 1) % N].distanceTo(p) / 11;
           const x = p.x + r.x * (LIMIT + off) * s, z = p.z + r.z * (LIMIT + off) * s;
-          wp.push(x, 0, z, x, 1.7, z);
-          wu.push(u, 0, u, 1);
+          wp.push(x, this.H[k] - 2.5, z, x, this.H[k] + 1.7, z);
+          wu.push(u, -1.47, u, 1);
           if (i < N) { const a = i * 2; wi.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
         }
         const wg = new THREE.BufferGeometry();
@@ -276,7 +306,8 @@ export class Track {
         wg.setAttribute('uv', new THREE.Float32BufferAttribute(wu, 2));
         wg.setIndex(wi);
         wg.computeVertexNormals();
-        this.group.add(new THREE.Mesh(wg, wallMat));
+        const wm = new THREE.Mesh(wg, wallMat); wm.userData.h = true;
+        this.group.add(wm);
       }
       this.ribbon((LIMIT + 0.8) * s, (LIMIT + 2.3) * s, 1.75, capMat);
     }
@@ -305,8 +336,8 @@ export class Track {
       if (Math.abs(i) < 3) continue;
       for (const s of [-1, 1]) for (let j = 0; j < rows; j++) {
         const lat = (LIMIT + 3.6 + j * 1.5) * s, y = 1 + j * 0.75;
-        const bx = new THREE.Mesh(new THREE.BoxGeometry(1.5, y, 3.1), stand);
-        bx.position.set(p.x + r.x * lat, y / 2, p.z + r.z * lat); bx.rotation.y = Math.atan2(t.x, t.z); this.group.add(bx);
+        const bx = new THREE.Mesh(new THREE.BoxGeometry(1.5, y + 3, 3.1), stand);
+        bx.position.set(p.x + r.x * lat, y / 2 - 1.5, p.z + r.z * lat); bx.rotation.y = Math.atan2(t.x, t.z); this.group.add(bx);
         for (const o of [-0.8, 0.5]) if (r0() > 0.18) spots.push([p.x + r.x * lat + t.x * (o + r0() * 0.4), y, p.z + r.z * lat + t.z * (o + r0() * 0.4)]);
       }
     }
@@ -363,12 +394,19 @@ export class Track {
       const holder = new THREE.Group();
       holder.position.set(p.x + r.x * lat, 0.1, p.z + r.z * lat);
       holder.rotation.y = Math.atan2(t.x, t.z);
+      holder.rotation.order = 'YXZ'; holder.rotation.x = -this.slope(i);
       m.rotation.x = -Math.PI / 2;
       m.rotation.z = Math.PI;
       holder.add(m);
       this.group.add(holder);
       this.padSpots.push({ x: holder.position.x, z: holder.position.z });
     }
+  }
+
+  // زاوية ميل الطريق عند نقطة
+  slope(i) {
+    const a = (i - 2 + this.N) % this.N, b = (i + 2) % this.N;
+    return Math.atan2(this.H[b] - this.H[a], this.points[a].distanceTo(this.points[b]));
   }
 
   // منحدرات قفز بعرض الطريق
@@ -379,6 +417,7 @@ export class Track {
       const p = this.points[i], t = this.tangents[i];
       const m = new THREE.Mesh(geo, mat);
       m.position.set(p.x, 0.02, p.z);
+      m.rotation.order = 'YXZ'; m.rotation.x = -this.slope(i);
       m.rotation.y = Math.atan2(t.x, t.z);
       this.group.add(m);
       this.jumpSpots.push({ x: p.x, z: p.z, tx: t.x, tz: t.z, hw: ROAD_W / 2 + 2, hl: 3 });
@@ -402,6 +441,7 @@ export class Track {
     for (let x = -200; x <= 200; x += 20) for (let z = -150; z <= 250; z += 20) { const d = this.distToRoad(x, z); if (d > od && d < 120) { od = d; ox = x; oz = z; } }
     const orad = Math.min(30, od - LIMIT - 8);
     if (orad > 10) {
+      this.field.flatten(ox, oz, orad + 8);
       const oasis = new THREE.Mesh(new THREE.CircleGeometry(orad, 32), waterMat(0x1f9fb0));
       oasis.rotation.x = -Math.PI / 2; oasis.position.set(ox, 0.05, oz); this.group.add(oasis);
       const shore = new THREE.Mesh(new THREE.RingGeometry(orad, orad + 6, 32), new THREE.MeshLambertMaterial({ color: 0x9cbf5a }));

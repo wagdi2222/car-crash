@@ -2,7 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { rng, canvasTex, star8, textTexture, Builder } from './scenery.js';
 import { kinded, tiered, waterMat } from './gfx.js';
-import { buildEnvironment, padTexture, rampGeometry, rampTexture } from './track.js';
+import { buildEnvironment, holedPlane, padTexture, rampGeometry, rampTexture } from './track.js';
 
 const KR = 1.4; // نصف قطر السيارة للتصادم
 const L = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
@@ -21,7 +21,7 @@ export class Arena {
     this.group = new THREE.Group();
     scene.add(this.group);
     const seed = course.id.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0;
-    this.env = buildEnvironment(this.group, scene, this.theme, seed);
+    this.env = buildEnvironment(this.group, scene, this.theme, seed, course.layout === 'harbor' ? { x: this.hw + 119, z0: -this.hd - 238, z1: this.hd } : this.shape === 'circle' ? { R: this.R + 1 } : { x: this.hw + 1, z0: -this.hd - 1, z1: this.hd + 1 });
     this.b = new Builder(this.group, rng(seed + 1), this.theme);
     this.r = rng(seed + 2);
     this.boxSpots = []; this.padSpots = []; this.jumpSpots = [];
@@ -57,6 +57,7 @@ export class Arena {
     return false;
   }
 
+  ground() { return 0; }
   surface() { return { i: 0, offroad: false }; }
 
   // الاصطدام بالجدار: n = الاتجاه من الساحة نحو العائق
@@ -458,9 +459,8 @@ const LAYOUTS = {
       const rr = rng(4);
       for (let y = 0; y < h; y += 32) { g.fillStyle = rr() > 0.5 ? 'rgba(90,60,30,0.15)' : 'rgba(255,240,200,0.1)'; g.fillRect(0, y, w, 30); g.fillStyle = 'rgba(50,30,15,0.5)'; g.fillRect(0, y + 30, w, 2); }
     }), hw / 6);
-    const D = hd * 2 + 240;
-    const land = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 + 240, D), L(0xc9b68e));
-    land.rotation.x = -Math.PI / 2; land.position.set(0, 0, hd + 0.5 - D / 2); a.group.add(land);
+    const land = new THREE.Mesh(holedPlane(hw + 120, -hd - 239.5, hd + 0.5, { x: hw + 1, z0: -hd - 1, z1: hd }), L(0xc9b68e));
+    land.rotation.x = -Math.PI / 2; a.group.add(land);
     const edge = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 4, 1.2, 2), L(0x6a5a48)); edge.position.set(0, 0.6, hd + 1); a.group.add(edge);
     for (let x = -hw + 10; x < hw; x += 20) { const bl = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1, 1.6, 10), L(0x222222)); bl.position.set(x, 0.8, hd - 1.5); a.group.add(bl); }
     const ware = [L(0xd8d2c4), L(0xb8a48a), L(0x9fb3c0)];

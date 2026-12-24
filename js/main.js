@@ -5,20 +5,24 @@ import { Arena } from './arena.js';
 import { COURSES, courseById } from './courses.js';
 import { disposeGroup, mergeStatic } from './scenery.js';
 const countMeshes = (g) => { let n = 0; g.traverse((o) => { if (o.isMesh) n++; }); return n; };
-import { Kart, CHARS, F, KART_GFX, KART_TUNE, TEAMS } from './kart.js';
+import { Kart, CHARS, F, MAX_SPEED, KART_GFX, KART_TUNE, TEAMS, PAINTS, FLAMES, MAX_COINS } from './kart.js';
 import { EffectComposer } from '../lib/post/EffectComposer.js';
 import { RenderPass } from '../lib/post/RenderPass.js';
 import { UnrealBloomPass } from '../lib/post/UnrealBloomPass.js';
 import { OutputPass } from '../lib/post/OutputPass.js';
-import { FX } from './fx.js';
+import { FX, FXG } from './fx.js';
 import { GFX, U, dressGroup, refreshMaterials, applyTier, addLights, makeFinalPass, SpeedLines } from './gfx.js';
 import { Boxes, Projectiles, ITEMS, ITEM_KEYS, DEFENSE, rollItem, nearestKart } from './items.js';
 import { Bot } from './ai.js';
 import { Input, CONTROL_TIPS } from './input.js';
 import { Audio, localStorageGet, localStorageSet } from './audio.js';
 import { Net } from './net.js';
+import { Coins } from './coins.js';
+import { Stage } from './stage.js';
+import { progress, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
 
 const LAPS = 3;
+const INTRO = 5.4; // مدة اللقطة الافتتاحية بالثواني
 const BATTLE_TIME = 180; // مدة المعركة بالثواني
 const CAPS_TO_WIN = 5; // عدد مرات إيصال الراية للفوز
 const POINTS_TO_WIN = 10; // نمط النقاط: أول من يصيب ١٠ مرات يفوز (والفريق ١٥)
@@ -92,6 +96,8 @@ let envRT = null;
 let track = null, boxes = null;
 const fx = new FX(scene);
 const projs = new Projectiles(scene, null, fx);
+const stage = new Stage(scene, camera, fx);
+let coins = null;
 
 function loadCourse(id) {
   const c = courseById(id);
@@ -100,10 +106,12 @@ function loadCourse(id) {
   if (track) {
     scene.remove(track.group);
     disposeGroup(track.group);
-    boxes.dispose();
+    boxes.dispose(); coins.dispose();
   }
   track = c.kind === 'arena' ? new Arena(scene, c) : new Track(scene, c);
+  FXG.at = KART_GFX.ground = (x, z) => track.ground(x, z);
   boxes = new Boxes(scene, track.boxSpots);
+  coins = new Coins(scene, track);
   boxes.respawn = track.kind === 'arena' ? 2 : 3;
   projs.track = track;
   // الظلال: كل جسم له ارتفاع يُلقي ظلاً، وكل شيء يستقبله
@@ -161,7 +169,7 @@ function applyQuality() {
 function followSun(center) {
   if (!track || !renderer.shadowMap.enabled) return;
   const sun = track.env.sun;
-  sun.target.position.set(center.x, 0, center.z);
+  sun.target.position.set(center.x, track.ground(center.x, center.z), center.z);
   sun.position.copy(sun.target.position).addScaledVector(sun.userData.dir, 220);
 }
 const isBattle = () => track && track.kind === 'arena';
@@ -211,6 +219,11 @@ const S = {
   projN: 0, sendT: 0, revT: 0,
   lastLap: 1, resultsShown: false, resultsT: 0,
   camShake: 0, demoCamT: 0, demoFocus: 0,
+  // نوع اللعب الفردي: سباق، كأس، ضد الوقت، معركة
+  play: ['race', 'cup', 'time', 'arena'].includes(localStorageGet('rimal-play')) ? localStorageGet('rimal-play') : 'race',
+  cupId: 'sands',
+  run: { type: 'race' }, // الجولة الجارية (وفيها حالة الكأس أو ضد الوقت)
+  introT: 0, got: 0, rewarded: true, lapT: 0, laps: [], lastPos: -1,
 };
 const myId = () => (S.solo ? 'me' : net.id);
 const isFlag = () => isBattle() && S.cur.bmode === 'flag';
@@ -228,12 +241,15 @@ const rsend = (msg) => { if (!S.solo && !S.demo) net.send(msg); };
 
 // ---------- السباق ----------
 function clearRace() {
+  audio.quiet();
+  if (S.ghost) { S.ghost.k.dispose(scene); S.ghost = null; }
   for (const k of S.karts.values()) k.dispose(scene);
   S.karts.clear(); S.ais.clear(); S.me = null;
   for (const id of [...projs.list.keys()]) projs.remove(id, false);
   lockMark.visible = false;
   fx.clear();
   if (FLAG) { scene.remove(FLAG.group); disposeGroup(FLAG.group); FLAG = null; }
+  if (coins) coins.reset();
   if (boxes) boxes.list.forEach((b) => { b.active = true; b.m.visible = true; b.m.scale.setScalar(1); });
 }
 
@@ -244,6 +260,8 @@ function assignTeams(roster, on) {
 }
 
 function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
+  stage.clear();
+  $('podium').classList.add('hidden');
   clearRace();
   loadCourse(courseId);
   S.demo = demo;
@@ -257,7 +275,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
   roster.forEach((r, slot) => {
     const isMe = !demo && r.id === mine;
     const owned = isMe || (r.bot && (S.solo || net.isHost));
-    const k = new Kart(scene, { id: r.id, name: r.name, char: r.char, owned, bot: !!r.bot });
+    const k = new Kart(scene, { id: r.id, name: r.name, char: r.char, owned, bot: !!r.bot, skin: cleanSkin(r.skin) });
     k.place(track, slot, roster.length);
     k.lives = LIVES;
     if (S.cur.teams) k.setTeam(r.team >= 0 ? r.team : slot % 2);
@@ -272,6 +290,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
   S.countdown = demo ? 0.01 : 3.9;
   S.started = false; S.raceT = 0; S.revT = 0; S.lastLap = 1;
   S.resultsShown = false;
+  S.introT = 0; S.got = 0; S.rewarded = demo; S.lapT = 0; S.laps = []; S.lastPos = -1; S.camG = S.lookG = undefined;
   S.mode = demo ? S.mode : 'race';
   if (!demo) {
     showScreen(null);
@@ -292,10 +311,84 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     input.setAutoGas(!(isBattle() && S.battleGas === 'manual'));
     S.paused = false; S.resumeT = 0;
     $('pause-menu').classList.add('hidden');
-    showMsg(track.course.name, 'lap');
-    audio.startMusic();
+    audio.startMusic(isBattle() ? 'battle' : track.course.id === 'night' ? 'canyon' : track.theme.scenery);
+    if (S.solo && S.run.type === 'time') setupTimeTrial();
+    // إعادة الحلبة نفسها لا تحتاج إلى اللقطة الافتتاحية مرة أخرى
+    if (!S.solo || S.lastIntro !== courseId + S.run.type) startIntro(); else showMsg(track.course.name, 'lap');
+    S.lastIntro = courseId + S.run.type;
   }
 }
+
+// ---------- اللقطة الافتتاحية ----------
+function startIntro() {
+  S.introT = INTRO;
+  document.body.classList.add('intro-on');
+  const c = track.course, el = $('intro'), cup = S.solo && S.run.type === 'cup' ? S.run : null;
+  el.querySelector('span').textContent = c.icon;
+  el.querySelector('b').textContent = c.name;
+  el.querySelector('small').textContent = (cup ? `${cup.cup.name} · السباق ${AR(cup.i + 1)} من ${AR(cup.cup.courses.length)}` : S.solo && S.run.type === 'time' ? 'ضد الوقت' : c.place) + (isBattle() ? '' : ` · ${AR(LAPS)} لفات`);
+  $('intro-skip').classList.toggle('hidden', !S.solo);
+}
+function endIntro() { S.introT = 0; document.body.classList.remove('intro-on'); }
+// في اللعب الفردي: أي ضغطة تتخطى اللقطة
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (S.solo && !S.demo && !S.paused && S.introT > 0 && S.introT < INTRO - 0.4) endIntro(); });
+
+// ---------- ضد الوقت: سيارتك وحدها مع شبح أفضل محاولة ----------
+const timeKey = (id, sp = S.gspeed) => id + '-' + sp;
+const parOf = (id, sp = S.gspeed) => { const p = courseById(id).par * GSPEED.normal / (GSPEED[sp] || GSPEED.normal); return [p, p * 1.07, p * 1.18]; };
+const medalOf = (t, id, sp) => { const i = parOf(id, sp).findIndex((p) => t <= p); return i < 0 ? '' : ['🥇', '🥈', '🥉'][i]; };
+function setupTimeTrial() {
+  boxes.list.forEach((b) => { b.active = false; b.m.visible = false; b.t = 1e9; });
+  S.me.item = 'carpet'; S.me.itemCount = 3;
+  S.run.key = timeKey(track.course.id, S.cur.gspeed); S.run.rec = new GhostRec(); S.run.done = null;
+  const g = loadGhost(S.run.key);
+  if (!g) return;
+  const k = new Kart(scene, { id: 'ghost', name: 'شبحك', char: g.char | 0, owned: true, bot: true, skin: cleanSkin(g.skin) });
+  k.ghost = true; k.pos.copy(S.me.pos); k.heading = S.me.heading; k.syncMesh(0);
+  S.ghost = { k, a: g.a };
+}
+function updateGhost(dt) {
+  const g = S.ghost, p = ghostAt(g.a, S.raceT);
+  if (!p) return;
+  const k = g.k; k.speed = Math.hypot(p.x - k.pos.x, p.z - k.pos.z) / Math.max(dt, 1e-3);
+  k.pos.set(p.x, 0, p.z); k.y = Math.max(0, p.y); k.heading = p.h; k.gy = track.ground(p.x, p.z); k.syncMesh(dt);
+  k.mesh.visible = !p.end && S.me && Math.hypot(p.x - camera.position.x, p.z - camera.position.z) > 7;
+}
+
+// ---------- السحب الهوائي: البقاء خلف منافس يشحن دفعة ----------
+function updateDraft(k, dt) {
+  if (k.finished || k.spinT > 0 || k.y > 0.5) { k.draftT = Math.min(0, k.draftT); return; }
+  if (k.draftT < 0) { k.draftT = Math.min(0, k.draftT + dt); return; }
+  const f = k.fwd;
+  let on = false;
+  if (k.speed > 20 * KART_TUNE.speed && k.boostT <= 0) for (const o of S.karts.values()) {
+    if (o === k || o.out || o.spinT > 0) continue;
+    const dx = o.pos.x - k.pos.x, dz = o.pos.z - k.pos.z, along = dx * f.x + dz * f.z;
+    if (along > 3 && along < 21 && Math.abs(dx * f.z - dz * f.x) < 2.6 && Math.cos(o.heading - k.heading) > 0.86) { on = true; break; }
+  }
+  k.draftT = on ? k.draftT + dt : Math.max(0, k.draftT - dt * 1.6);
+  if (on && k.draftT > 0.12) fx.wind(k.pos, f, Math.min(1, k.draftT));
+  if (k.draftT >= 1.1) { k.boost(1.05); k.draftT = -1; if (k === S.me) { toast('سحب هوائي! 💨'); audio.play('draft'); } }
+}
+
+function updateCoins(k) {
+  if (k.lost) { fx.spill(k.pos, k.lost); k.lost = 0; }
+  const c = coins.take(k);
+  if (!c) return;
+  k.coins = Math.min(MAX_COINS, k.coins + 1);
+  fx.coin(c);
+  if (k === S.me) { S.got++; audio.play('coin'); }
+}
+
+// مكافأة نهاية الجولة: دنانير المركز + ما جُمع من الطريق
+function grant(place, extra = 0, label = '') {
+  if (S.rewarded) return;
+  S.rewarded = true;
+  const base = (PRIZE[place] || 0) + extra, sum = base + S.got;
+  earn(sum); showWallet();
+  $('res-reward').innerHTML = `<i class="coin"></i> <b>+${AR(sum)}</b> <small>${label || 'جائزة المركز'} ${AR(base)}${S.got ? ` · من الطريق ${AR(S.got)}` : ''}</small>`;
+}
+function showWallet() { document.querySelectorAll('.wallet-n').forEach((e) => { e.textContent = AR(progress.wallet); }); }
 
 function startDemo() {
   const roster = CHARS.map((c, i) => ({ id: 'demo' + i, name: c.name, char: i, bot: true }));
@@ -345,8 +438,15 @@ function updateRace(dt) {
       S.resumeT -= dt;
       const c = Math.ceil(S.resumeT);
       if (c !== prev && c > 0) { showMsg(AR(c), 'count'); audio.play('beep'); }
-      if (S.resumeT <= 0) { S.paused = false; showMsg('انطلق!', 'go'); audio.play('go'); }
+      if (S.resumeT <= 0) { S.paused = false; S.bumpT = 0; showMsg('انطلق!', 'go'); audio.play('go'); }
     }
+    return;
+  }
+  if (stage.mode) { input.read(); stage.update(dt); followSun(stage.p); return; }
+  if (S.introT > 0) {
+    input.read(); S.introT -= dt;
+    stage.intro(track, Math.min(1, 1 - Math.max(0, S.introT) / INTRO)); followSun(stage.look);
+    if (S.introT <= 0) endIntro();
     return;
   }
   let inp = me ? input.read() : NOINPUT;
@@ -361,10 +461,15 @@ function updateRace(dt) {
     if (S.countdown <= 0) {
       S.started = true;
       if (!S.demo) { showMsg('انطلق!', 'go'); audio.play('go'); }
-      if (me && S.revT > 0 && S.revT < 0.9) { me.boost(1.3); audio.play('boost'); }
+      if (me && S.revT > 0 && S.revT < 0.9) { me.boost(1.3); audio.play('boost'); toast('انطلاقة مثالية! 🔥'); }
+      if (!S.demo) audio.cheer(2.2);
     }
     inp = NOINPUT;
-  } else S.raceT += dt;
+  } else {
+    S.raceT += dt;
+    if (S.run.rec && me && !me.finished) S.run.rec.add(dt, me);
+    if (S.ghost) updateGhost(dt);
+  }
 
   let leaderProg = -Infinity;
   for (const k of S.karts.values()) leaderProg = Math.max(leaderProg, k.prog);
@@ -388,6 +493,7 @@ function updateRace(dt) {
       if (k === me) onMyEvents(ev);
       handleItems(k, ki, rank, dt);
       if (!isBattle()) checkLap(k);
+      if (!k.bot && !S.demo) { updateCoins(k); if (!isBattle()) updateDraft(k, dt); }
     } else k.updateRemote(dt, fx);
   }
   if (isFlag()) updateFlag(dt);
@@ -406,6 +512,11 @@ function updateRace(dt) {
       const wa = a.owned ? (b.owned ? 0.5 : 1) : 0, wb = b.owned ? (a.owned ? 0.5 : 1) : 0;
       a.pos.x -= nx * push * wa; a.pos.z -= nz * push * wa;
       b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;
+      // صوت الاحتكاك واهتزاز بسيط حسب قوة الصدمة
+      if ((a === me || b === me) && !(S.bumpT > S.raceT)) {
+        const hitV = Math.abs((a.fwd.x * a.speed - b.fwd.x * b.speed) * nx + (a.fwd.z * a.speed - b.fwd.z * b.speed) * nz);
+        if (hitV > 3) { S.bumpT = S.raceT + 0.4; audio.play('bump', 0, Math.min(1, hitV / 16)); S.camShake = Math.max(S.camShake || 0, Math.min(0.3, hitV * 0.018)); fx.spark(a.pos.clone().lerp(b.pos, 0.5).setY(0.7), 0xffd9a0); }
+      }
       // المارد يطيح بمن يلمسه
       if (sameTeam(a, b)) continue;
       if (a.genieT > 0 && b.owned && b.genieT <= 0 && b.spinT <= 0 && b.hit('genie')) { onHitLocal(b, a.id, 'genie'); rsend({ t: 'ev', k: 'hit', v: b.id, by: a.id, real: true, w: 'genie' }); }
@@ -454,7 +565,7 @@ function updateRace(dt) {
   else if (me && me.out) chaseCam(rank.find((k) => !k.out) || me, dt); // مشاهدة بعد الخروج
   else chaseCam(me, dt);
   if (!S.demo) updateHUD(rank, dt);
-  if (me) audio.engine(me.speed, true);
+  if (me && !S.demo) driveSound(me, inp, dt);
   // أسماء السيارات القريبة جداً تُخفى حتى لا تغطي الشاشة
   // والسيارات الملاصقة للكاميرا تُخفى حتى لا تحجب الرؤية
   for (const k of S.karts.values()) {
@@ -492,12 +603,34 @@ function assistSteer(k, inp) {
   return { ...inp, steer };
 }
 
+// حالة الصوت كل إطار: محركك، وإطاراتك، وأقرب منافس، والجمهور
+const rivalD = { d: 0 };
+function driveSound(me, inp, dt) {
+  const top = MAX_SPEED * (KART_TUNE.speed || 1);
+  let r = null, rd = 38;
+  for (const k of S.karts.values()) { if (k === me || k.out) continue; const d = Math.hypot(k.pos.x - me.pos.x, k.pos.z - me.pos.z); if (d < rd) { rd = d; r = k; } }
+  let rival = null;
+  if (r) {
+    const same = rivalD.id === r.id, close = same ? (rivalD.d - rd) / Math.max(dt, 1e-3) : 0;
+    rivalD.c = same ? rivalD.c + (close - rivalD.c) * 0.1 : 0; rivalD.d = rd; rivalD.id = r.id;
+    const cx = camLook.x - camera.position.x, cz = camLook.z - camera.position.z, cl = Math.hypot(cx, cz) || 1;
+    rival = { d: rd, s: Math.abs(r.speed) / top, close: rivalD.c, pan: ((r.pos.x - me.pos.x) * -cz + (r.pos.z - me.pos.z) * cx) / cl / 14 };
+  }
+  let crowd = 0;
+  if (!isBattle()) { const q = Math.min(me.idx, track.N - me.idx); crowd = Math.max(0, 1 - q / 55); }
+  audio.drive({ dt, on: true, s: me.speed / top, boost: me.boostT > 0, air: me.y > 0.4, rev: !S.started && inp.up, skid: me.y < 0.2 && (me.drifting || me.spinT > 0) ? 1 : 0, sand: me.offroad && me.y < 0.2, draft: Math.max(0, me.draftT), rival, crowd });
+}
+
 function onMyEvents(ev) {
+  if (ev.land) { audio.play('land'); fx.land(S.me.pos); S.camShake = Math.max(S.camShake || 0, Math.min(0.22, ev.land * 0.16)); }
+  if (ev.trickStart) { audio.play('trick'); S.me.cheer = 0.5; S.tricks = (S.tricks || 0) + 1; if (S.tricks === 1) localStorageSet('rimal-tricks', '1'); }
+  if (ev.trick) { toast('حركة رائعة! ✨'); audio.play('boost'); }
+  if (S.me.bigAir && !S.airHint && !S.tricks && localStorageGet('rimal-tricks') !== '1') { S.airHint = true; toast(input.isTouch ? 'اضغط «انجراف» وأنت في الهواء!' : 'اضغط المسافة وأنت في الهواء!'); }
   if (ev.hop) audio.play('hop');
   if (ev.jump) { audio.play('boost'); S.camShake = 0.1; }
   if (ev.driftLvl) audio.play('lvl');
   if (ev.driftBoost || ev.pad) { audio.play('boost'); S.camShake = 0.15; }
-  if (ev.wall && Math.random() < 0.1) audio.play('wall');
+  if (ev.wall && !(S.wallT > S.raceT)) { S.wallT = S.raceT + 0.5; if (Math.abs(S.me.speed) > 12) { audio.play('wall'); S.camShake = Math.max(S.camShake || 0, 0.12); } }
 }
 
 // إصابة حقيقية لسيارة نملكها. by = من أصابها
@@ -544,6 +677,7 @@ function eliminate(k) {
     if (S.solo) {
       // لا داعي للمشاهدة في اللعب الفردي: تنتهي المعركة وتظهر النتائج
       S.ended = true;
+      grant(ranking().indexOf(k));
       showMsg('خسرت! انتهت المعركة', 'hit');
       S.resultsT = 2;
     } else showMsg('خرجت من المعركة!', 'hit');
@@ -578,8 +712,10 @@ function checkBattleEnd(dt, rank) {
     const win = ranking()[0];
     showMsg(win === S.me ? 'فزت بالمعركة! 🏆' : `الفائز: ${win.name}`, 'go');
   }
-  audio.play('win');
-  if (S.cur.teams ? winningTeam() === S.me.team : ranking()[0] === S.me) fx.confetti(S.me.pos);
+  const won = S.cur.teams ? winningTeam() === S.me.team : ranking()[0] === S.me;
+  audio.play(won ? 'win' : 'lose');
+  if (won) { fx.confetti(S.me.pos); S.me.cheer = 60; }
+  grant(S.cur.teams ? (won ? 0 : 3) : ranking().indexOf(S.me));
   S.resultsT = 2.5;
 }
 
@@ -641,7 +777,7 @@ function onMyScore(victim) {
   const msgs = ['', `+${AR(1)} 🎯 أصبت ${victim.name}!`, 'ضربة مزدوجة! ⚡', 'ثلاثية! 🔥', 'لا يُوقَف! 👑'];
   showMsg(msgs[Math.min(comboN, 4)], comboN > 1 ? 'go' : 'item');
   audio.play(comboN > 1 ? 'lap' : 'pickup');
-  S.slowT = 0.18; S.camShake = 0.25;
+  S.slowT = 0.18; S.camShake = 0.25; S.me.cheer = 0.9;
   if (navigator.vibrate) try { navigator.vibrate(comboN > 1 ? [40, 30, 60] : 35); } catch (e) { /* غير مدعوم */ }
 }
 
@@ -783,7 +919,10 @@ function flagGoal(k) {
 
 function soundAt(pos, name) {
   if (!S.me || S.demo) return;
-  if (pos.distanceTo(S.me.pos) < 80) audio.play(name);
+  const dx = pos.x - S.me.pos.x, dz = pos.z - S.me.pos.z, d = Math.hypot(dx, dz);
+  if (d > 110) return;
+  const cx = camLook.x - camera.position.x, cz = camLook.z - camera.position.z, cl = Math.hypot(cx, cz) || 1;
+  audio.play(name, (dx * -cz + dz * cx) / cl / 30, Math.max(0.12, 1 - d / 110));
 }
 
 function handleItems(k, ki, rank, dt) {
@@ -928,18 +1067,26 @@ function checkLap(k) {
   const lap = Math.floor(k.prog / track.N) + 1;
   if (k === S.me && lap > S.lastLap && lap <= LAPS) {
     S.lastLap = lap;
+    const lt = S.raceT - S.lapT; S.lapT = S.raceT; S.laps.push(lt);
     showMsg(lap === LAPS ? 'اللفة الأخيرة!' : `اللفة ${AR(lap)}`, 'lap');
-    audio.play('lap');
+    toast(`زمن اللفة ${fmtTime(lt)}${S.laps.length > 1 && lt <= Math.min(...S.laps) ? ' ⚡ الأسرع' : ''}`);
+    audio.play('lap'); audio.cheer(1.2);
+    if (lap === LAPS) audio.finalLap();
   }
   if (k.prog >= LAPS * track.N) {
     k.finished = true;
     k.finishTime = S.raceT;
     rsend({ t: 'ev', k: 'fin', id: k.id, time: k.finishTime });
     if (k === S.me) {
+      S.laps.push(S.raceT - S.lapT);
       const pos = ranking().indexOf(k);
-      showMsg(pos === 0 ? 'مبروك! المركز الأول 🏆' : `المركز ${ORD[pos]}`, 'go');
-      audio.play('win');
-      if (pos < 3) fx.confetti(k.pos);
+      if (S.solo && S.run.type === 'time') finishTime(k);
+      else {
+        showMsg(pos === 0 ? 'مبروك! المركز الأول 🏆' : `المركز ${ORD[pos]}`, 'go');
+        audio.play(pos < 3 ? 'win' : 'lose');
+        if (pos < 3) { fx.confetti(k.pos); k.cheer = 60; }
+        grant(pos);
+      }
       S.resultsT = 2.5;
     }
   }
@@ -958,8 +1105,8 @@ function chaseCam(k, dt) {
     const e = t * t * (3 - 2 * t);
     const ang = k.heading + Math.PI * (1 - e) + 0.6 * Math.sin(e * Math.PI);
     const r = 13 - (13 - dist) * e;
-    camera.position.set(k.pos.x - Math.sin(ang) * r, 7 - (7 - high) * e, k.pos.z - Math.cos(ang) * r);
-    camLook.copy(k.pos).setY(1.4);
+    camera.position.set(k.pos.x - Math.sin(ang) * r, k.gy + 7 - (7 - high) * e, k.pos.z - Math.cos(ang) * r);
+    camLook.copy(k.pos).setY(k.gy + 1.4);
     S.camYaw = k.heading;
     camera.lookAt(camLook);
     camera.fov = 60 + 12 * e; camera.updateProjectionMatrix();
@@ -969,8 +1116,9 @@ function chaseCam(k, dt) {
   if (k.finished || (S.ended && ranking()[0] === k)) {
     const ang = performance.now() / 2600;
     const want = new THREE.Vector3(k.pos.x + Math.sin(ang) * 10, 4.5, k.pos.z + Math.cos(ang) * 10);
+    want.y += Math.max(k.gy, track.ground(want.x, want.z));
     camera.position.lerp(want, 1 - Math.exp(-2 * dt));
-    camLook.lerp(k.pos.clone().setY(1.3), 1 - Math.exp(-6 * dt));
+    camLook.lerp(k.pos.clone().setY(k.gy + 1.3), 1 - Math.exp(-6 * dt));
     camera.lookAt(camLook);
     return;
   }
@@ -991,9 +1139,15 @@ function chaseCam(k, dt) {
   const cx = Math.sin(S.camYaw), cz = Math.cos(S.camYaw);
   // تبتعد الكاميرا قليلاً مع السرعة فيزيد الإحساس بها
   const dd = dist + Math.min(2.5, Math.max(0, k.speed) * 0.035);
-  const want = new THREE.Vector3(k.pos.x - cx * dd, high + k.y * 0.5, k.pos.z - cz * dd);
+  // على التلال: الكاميرا ترتفع فوق القمة القادمة وتنظر مع ميل الطريق
+  const ahead = track.ground(k.pos.x + cx * 16, k.pos.z + cz * 16), behind = track.ground(k.pos.x - cx * dd, k.pos.z - cz * dd);
+  const gCam = Math.max(behind, k.gy * 0.7 + behind * 0.3);
+  if (S.camG === undefined || Math.abs(S.camG - gCam) > 8) S.camG = gCam;
+  S.camG += (gCam - S.camG) * (1 - Math.exp(-9 * dt));
+  S.lookG = S.lookG === undefined || Math.abs(S.lookG - k.gy) > 8 ? k.gy : S.lookG + (k.gy + Math.max(-2.5, Math.min(2.5, (ahead - k.gy) * 0.55)) - S.lookG) * (1 - Math.exp(-8 * dt));
+  const want = new THREE.Vector3(k.pos.x - cx * dd, high + S.camG + k.y * 0.5, k.pos.z - cz * dd);
   camera.position.lerp(want, 1 - Math.exp(-12 * dt));
-  camLook.set(k.pos.x + cx * 6, 1.6 + k.y * 0.5, k.pos.z + cz * 6);
+  camLook.set(k.pos.x + cx * 6, 1.6 + S.lookG + k.y * 0.5, k.pos.z + cz * 6);
   if (S.camShake > 0) {
     S.camShake -= dt;
     camera.position.x += (Math.random() - 0.5) * S.camShake;
@@ -1014,8 +1168,9 @@ function demoCam(dt, rank) {
   const t = performance.now() / 4000;
   const side = k.right.multiplyScalar(Math.sin(t) * 9);
   const want = k.pos.clone().addScaledVector(k.fwd, -11).add(side).setY(6);
+  want.y += track.ground(want.x, want.z);
   camera.position.lerp(want, 1 - Math.exp(-2 * dt));
-  camLook.lerp(k.pos.clone().setY(1.5), 1 - Math.exp(-6 * dt));
+  camLook.lerp(k.pos.clone().setY(k.gy + 1.5), 1 - Math.exp(-6 * dt));
   camera.lookAt(camLook);
   camera.fov = 65; camera.updateProjectionMatrix();
 }
@@ -1028,6 +1183,13 @@ function showMsg(text, cls = '') {
   el.className = 'msg show' + (cls ? ' m-' + cls : '');
   clearTimeout(msgTimer);
   msgTimer = setTimeout(() => el.classList.remove('show'), 1100);
+}
+
+let toastT = 0;
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 1700);
 }
 
 const mm = $('minimap'), mmc = mm.getContext('2d');
@@ -1078,7 +1240,7 @@ function drawMinimap() {
   }
 }
 
-let rouletteT = 0, standT = 0, itemKey = null, protKey = '', tbKey = '', dangerBeep = 0;
+let coinKey = -1, rouletteT = 0, standT = 0, itemKey = null, protKey = '', tbKey = '', dangerBeep = 0;
 function updateHUD(rank, dt) {
   const me = S.me;
   if (!me) return;
@@ -1092,7 +1254,18 @@ function updateHUD(rank, dt) {
     $('time').textContent = fmtTime(S.raceT);
   }
   const pos = rank.indexOf(me);
-  $('pos').innerHTML = `<b>${AR(pos + 1)}</b><small>/${AR(rank.length)}</small>`;
+  // لا يتغير الرقم إلا إذا ثبت ثلث ثانية (سيارتان متوازيتان لا تجعلانه يرتجف)
+  if (pos === S.lastPos || pos !== S.wantPos) { S.wantPos = pos; S.posT = S.raceT; }
+  if (pos !== S.lastPos && (S.lastPos < 0 || !S.started || me.finished || S.raceT - S.posT > 0.33)) {
+    const el = $('pos');
+    el.innerHTML = `<b>${AR(pos + 1)}</b><small>/${AR(rank.length)}</small>`;
+    // ومضة وصوت عند كسب مركز أو خسارته
+    if (S.lastPos >= 0 && S.started && !me.finished && !battle && S.raceT > 2) { el.classList.remove('up', 'down'); void el.offsetWidth; el.classList.add(pos < S.lastPos ? 'up' : 'down'); audio.play(pos < S.lastPos ? 'up' : 'down'); }
+    S.lastPos = pos;
+  }
+  const solo1 = S.solo && S.run.type === 'time';
+  $('pos').classList.toggle('hidden', solo1); $('coins').classList.toggle('hidden', battle);
+  if (coinKey !== me.coins) { const el = $('coins'); el.lastElementChild.textContent = AR(me.coins); el.classList.toggle('full', me.coins >= MAX_COINS); el.classList.remove('pop'); void el.offsetWidth; if (me.coins > coinKey) el.classList.add('pop'); coinKey = me.coins; }
   // السلاح
   const box = $('item');
   let key = '';
@@ -1113,7 +1286,8 @@ function updateHUD(rank, dt) {
   if (me.drifting) {
     dl.className = 'drift on lvl' + me.driftLvl;
     dl.style.setProperty('--p', Math.min(1, me.driftT / 2.6));
-  } else dl.className = 'drift';
+  } else if (me.draftT > 0.15) { dl.className = 'drift on wind'; dl.style.setProperty('--p', Math.min(1, me.draftT / 1.1)); }
+  else dl.className = 'drift';
   // شريط الفرق
   const tb = $('teambar');
   tb.classList.toggle('hidden', !S.cur.teams);
@@ -1152,10 +1326,12 @@ function updateHUD(rank, dt) {
   const lockT = me.item === 'missile' && !me.rolling ? nearestKart(S.karts, me.pos, me.id, null, projs.friend) : null;
   lockMark.visible = !!lockT;
   if (lockT) {
-    lockMark.position.set(lockT.pos.x, lockT.y + 5.2, lockT.pos.z);
+    lockMark.position.set(lockT.pos.x, lockT.gy + lockT.y + 5.2, lockT.pos.z);
     lockMark.quaternion.copy(camera.quaternion);
     const pulse = 1 + Math.sin(performance.now() / 120) * 0.12;
-    lockMark.scale.setScalar(pulse);
+    const cd = lockMark.position.distanceTo(camera.position);
+    lockMark.scale.setScalar(pulse * Math.min(1, cd / 16));
+    if (cd < 7) lockMark.visible = false;
   }
   let threat = null, td = Infinity;
   for (const p of projs.list.values()) {
@@ -1191,6 +1367,7 @@ function updateHUD(rank, dt) {
 }
 
 function showResults() {
+  resT = 0;
   S.resultsShown = true;
   const rt = $('res-team');
   rt.classList.toggle('hidden', !S.cur.teams);
@@ -1202,7 +1379,8 @@ function showResults() {
   $('results').classList.remove('hidden');
   const host = S.solo || net.isHost;
   $('res-again').classList.toggle('hidden', !host);
-  $('res-again').textContent = S.solo ? (isBattle() ? 'معركة جديدة' : 'سباق جديد') : 'العودة إلى الغرفة';
+  const cup = S.solo && S.run.type === 'cup' ? S.run : null;
+  $('res-again').textContent = !S.solo ? 'العودة إلى الغرفة' : cup ? (cup.i + 1 < cup.cup.courses.length ? `السباق التالي (${AR(cup.i + 2)}/${AR(cup.cup.courses.length)}) ▶` : 'حفل التتويج 🏆') : S.run.type === 'time' ? 'حاول مرة أخرى ↻' : isBattle() ? 'معركة جديدة' : 'سباق جديد';
   $('res-wait').classList.toggle('hidden', host);
 }
 
@@ -1211,14 +1389,50 @@ function renderResults(rank) {
   resT -= 1 / 60;
   if (resT > 0) return;
   resT = 0.5;
+  if (S.solo && S.run.type === 'time') { if (S.run.done) $('res-list').innerHTML = S.run.done; return; }
+  if (S.solo && S.run.type === 'cup') {
+    // جدول الكأس: نقاط هذا السباق والمجموع
+    const pts = S.run.pts, tot = rank.map((k, i) => ({ k, add: CUP_POINTS[i] || 0, sum: (pts[k.id] || 0) + (CUP_POINTS[i] || 0) })).sort((a, b) => b.sum - a.sum || b.add - a.add);
+    $('res-list').innerHTML = tot.map((e, i) => `<tr class="${e.k === S.me ? 'me' : ''}"><td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : AR(i + 1)}</td><td><span class="nm"><i style="background:#${new THREE.Color(e.k.color).getHexString()}"></i>${esc(e.k.name)}</span></td><td><span dir="rtl"><small>+${AR(e.add)}</small> <b>${AR(e.sum)}</b> نقطة</span></td></tr>`).join('');
+    return;
+  }
   $('res-list').innerHTML = rank.map((k, i) => `<tr class="${k === S.me ? 'me' : ''}">
     <td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : AR(i + 1)}</td>
     <td><span class="nm"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon + ' ' : ''}${esc(k.name)}${k.bot ? ' <small>(آلي)</small>' : ''}</span></td>
     <td>${isPoints() ? `<span dir="rtl">🎯 ${AR(k.hits)} · 💥 ${AR(k.deaths)}</span>` : isFlag() ? `<span dir="rtl">🚩 ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isBattle() ? `<span dir="rtl">${k.out ? '💀 خرج' : hearts(k.lives)} · 🎯 ${AR(k.hits)}</span>` : k.finished ? fmtTime(k.finishTime) : '<small>في السباق…</small>'}</td></tr>`).join('');
 }
 
+// خلفية القائمة: سيارتك في المرآب قرب خط البداية
+function toGarage() {
+  if (audio.ctx) audio.startMusic('menu');
+  if (stage.mode === 'garage') return;
+  clearRace();
+  S.demo = true; S.started = false; S.introT = 0;
+  loadCourse(courseById(S.courseId).kind === 'race' ? S.courseId : 'desert');
+  stage.garage(track, S.char, skin());
+}
+function buildShop() {
+  const make = (id, kind, list, own, css) => {
+    const el = $(id);
+    el.innerHTML = list.map((p, i) => `<button class="sw ${progress[kind] === i ? 'sel' : ''} ${own.has(i) ? '' : 'locked'}" data-i="${i}"><i style="background:${css(p)}"></i><b>${p.name}</b>${own.has(i) ? '' : `<small><i class="coin"></i>${AR(p.price)}</small>`}</button>`).join('');
+    el.querySelectorAll('.sw').forEach((b) => b.addEventListener('click', () => {
+      const i = +b.dataset.i, had = own.has(i);
+      audio.init();
+      if (!buy(kind, i)) { $('shop-tip').textContent = `ينقصك ${AR(list[i].price - progress.wallet)} ديناراً لفتح «${list[i].name}». تسابق واجمع المزيد!`; audio.play('down'); return; }
+      audio.play(had ? 'click' : 'buy');
+      $('shop-tip').textContent = had ? 'يراك أصدقاؤك بهذا الشكل في اللعب الجماعي أيضاً.' : `مبروك! فتحت «${list[i].name}» ✨`;
+      showWallet(); buildShop(); stage.garage(track, S.char, skin());
+    }));
+  };
+  const hex = (c) => '#' + new THREE.Color(c).getHexString();
+  make('paints', 'paint', PAINTS, progress.paints, (p) => { const c = hex(p.c === undefined ? CHARS[S.char].color : p.c); return p.m === 1 ? `linear-gradient(135deg, #fff, ${c} 35%, #5a5a60 60%, ${c})` : `radial-gradient(circle at 32% 28%, #fff8, transparent 45%), ${c}`; });
+  make('flames', 'flame', FLAMES, progress.flames, (p) => `radial-gradient(circle at 50% 70%, ${hex(p.c[1])}, ${hex(p.c[0])} 65%)`);
+}
+
 function showScreen(id) {
   for (const s of document.querySelectorAll('.screen')) s.classList.add('hidden');
+  if (id === 'menu' || id === 'garage' || id === 'settings' || id === 'help') toGarage(); else if (id && stage.mode) startDemo();
+  if (id) { endIntro(); $('podium').classList.add('hidden'); }
   if (id) $(id).classList.remove('hidden');
   if (id) { document.body.classList.remove('racing'); $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('results').classList.add('hidden'); }
 }
@@ -1238,7 +1452,8 @@ function buildCharPicker() {
     S.char = +b.dataset.i;
     localStorageSet('rimal-char', S.char);
     wrap.querySelectorAll('.char').forEach((x) => x.classList.toggle('sel', x === b));
-    info();
+    info(); buildShop();
+    if (stage.mode === 'garage') stage.garage(track, S.char, skin());
     audio.init(); audio.play('pickup');
   }));
   info();
@@ -1269,14 +1484,20 @@ function initMenu() {
   $('ctl-box').classList.toggle('hidden', !input.isTouch);
   $('bgas-box').classList.toggle('hidden', !input.isTouch);
   const showCtl = () => {
-    document.querySelectorAll('.ctl-opt').forEach((b) => b.classList.toggle('sel', b.dataset.m === input.mode));
+    document.querySelectorAll('#ctl .ctl-opt').forEach((b) => b.classList.toggle('sel', b.dataset.m === input.mode));
     $('ctl-tip').textContent = CONTROL_TIPS[input.mode];
   };
-  document.querySelectorAll('.ctl-opt').forEach((b) => b.addEventListener('click', () => { input.setMode(b.dataset.m); showCtl(); audio.init(); audio.play('pickup'); }));
+  document.querySelectorAll('#ctl .ctl-opt').forEach((b) => b.addEventListener('click', () => { input.setMode(b.dataset.m); showCtl(); audio.init(); audio.play('pickup'); }));
   showCtl();
   $('name').value = S.name === 'متسابق' ? '' : S.name;
   buildCharPicker();
   buildQualityPicker();
+  buildShop(); showWallet(); buildMusicPicker();
+  $('name').addEventListener('change', readName);
+  const go = (id, to) => { $(id).onclick = () => { readName(); audio.init(); audio.play('click'); showScreen(to); }; };
+  go('btn-garage', 'garage'); go('garage-back', 'menu'); go('btn-settings', 'settings'); go('settings-back', 'menu'); go('btn-help', 'help'); go('help-back', 'menu'); go('select-back', 'menu');
+  // المتصفح لا يسمح بالصوت قبل أول لمسة
+  addEventListener('pointerdown', () => { audio.init(); if (stage.mode === 'garage') audio.startMusic('menu'); }, { once: true });
   if (roomParam) {
     $('join-box').classList.remove('hidden');
     $('join-code').textContent = roomParam;
@@ -1284,19 +1505,21 @@ function initMenu() {
   }
   $('btn-solo').onclick = () => {
     readName(); audio.init();
+    const kind = S.play === 'arena' ? 'arena' : 'race';
+    if (courseById(S.courseId).kind !== kind) S.courseId = COURSES.find((c) => c.kind === kind).id;
     showScreen('select');
     renderCoursePicker($('solo-courses'), false);
   };
-  $('select-back').onclick = () => showScreen('menu');
-  $('select-go').onclick = startSolo;
+  $('select-go').onclick = () => startSolo();
+  $('pod-menu').onclick = () => leaveToMenu();
+  $('pod-again').onclick = () => { S.lastIntro = null; startSolo(); };
+  $('pause-restart').onclick = () => { leavePause(); startSolo(); };
   $('btn-host').onclick = hostRoom;
   $('btn-join').onclick = () => joinRoom(roomParam);
   $('btn-join-manual').onclick = () => {
     const c = prompt('أدخل رمز الغرفة:');
     if (c) joinRoom(c.toUpperCase().replace(/[^A-Z0-9]/g, ''));
   };
-  $('btn-help').onclick = () => showScreen('help');
-  $('help-back').onclick = () => showScreen('menu');
   $('mute').onclick = () => { audio.init(); audio.toggleMute(); updateSoundLabels(); };
   updateSoundLabels();
   $('btn-fs').onclick = () => toggleFullscreen();
@@ -1320,7 +1543,8 @@ function initMenu() {
   buildDiffPicker();
   $('res-menu').onclick = leaveToMenu;
   $('res-again').onclick = () => {
-    if (S.solo) startSolo();
+    if (S.solo && S.run.type === 'cup') nextCup();
+    else if (S.solo) startSolo();
     else { S.racing = false; enterLobby(); broadcastLobby(); }
   };
   $('lobby-leave').onclick = leaveToMenu;
@@ -1340,59 +1564,126 @@ function initMenu() {
   $('whatsapp').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent('تعال سابقني في رالي الرمال! 🏎️🐪 ' + $('link').value));
 }
 
+// بدء اللعب الفردي حسب النوع المختار
 function startSolo() {
   audio.init();
   S.solo = true; S.mode = 'race';
-  const humans = [{ id: 'me', name: S.name, char: S.char }];
-  const opts = { teams: S.teams || (courseById(S.courseId).kind === 'arena' && S.bmode === 'flag'), bmode: S.bmode, gspeed: S.gspeed };
-  startRace(assignTeams([...humans, ...botRoster(humans, 5)], opts.teams), false, S.courseId, opts);
+  const me = { id: 'me', name: S.name, char: S.char, skin: skin() };
+  // تنطلق من وسط الصف: أمامك من تتجاوزه وخلفك من يطاردك
+  const grid = () => { const b = botRoster([me], 5); return [...b.slice(0, 2), me, ...b.slice(2)]; };
+  if (S.play === 'cup') {
+    S.run = { type: 'cup', cup: CUPS.find((c) => c.id === S.cupId) || CUPS[0], i: 0, pts: {}, roster: grid() };
+    return cupRace();
+  }
+  const course = S.play === 'time' && courseById(S.courseId).kind !== 'race' ? 'desert' : S.courseId;
+  if (S.play === 'time') {
+    S.run = { type: 'time' };
+    return startRace(assignTeams([me], false), false, course, { teams: false, bmode: 'points', gspeed: S.gspeed });
+  }
+  S.run = { type: 'race' };
+  const arena = courseById(course).kind === 'arena';
+  const opts = { teams: S.teams || (arena && S.bmode === 'flag'), bmode: S.bmode, gspeed: S.gspeed };
+  startRace(assignTeams(arena ? [me, ...botRoster([me], 5)] : grid(), opts.teams), false, course, opts);
+}
+
+// ---------- الكأس ----------
+function cupRace() {
+  const r = S.run;
+  // يبدأ المتصدر من الخلف في السباقات التالية: منافسة حتى النهاية
+  const order = [...r.roster]; if (r.i) order.sort((a, b) => (r.pts[a.id] || 0) - (r.pts[b.id] || 0));
+  startRace(assignTeams(order, false), false, r.cup.courses[r.i], { teams: false, bmode: 'points', gspeed: S.gspeed });
+}
+function nextCup() {
+  const r = S.run;
+  ranking().forEach((k, i) => { r.pts[k.id] = (r.pts[k.id] || 0) + (CUP_POINTS[i] || 0); });
+  r.i++;
+  if (r.i < r.cup.courses.length) { cupRace(); return; }
+  // التتويج
+  const top = [...r.roster].sort((a, b) => (r.pts[b.id] || 0) - (r.pts[a.id] || 0)), place = top.findIndex((e) => e.id === 'me') + 1;
+  const big = r.cup.courses.length > 3 ? 2 : 1, prize = [120, 70, 40][place - 1] * big || 15 * big;
+  clearRace();
+  S.demo = true; S.started = false;
+  $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('results').classList.add('hidden');
+  document.body.classList.remove('racing');
+  stage.podium(track, top);
+  cupResult(r.cup.id, place); earn(prize); showWallet();
+  $('pod-title').textContent = place === 1 ? `بطل ${r.cup.name}! 🏆` : place <= 3 ? `المركز ${ORD[place - 1]} في ${r.cup.name} ${['', '🥈', '🥉'][place - 1]}` : `أنهيت ${r.cup.name} في المركز ${ORD[place - 1]}`;
+  $('pod-text').innerHTML = `${AR(r.pts.me || 0)} نقطة · <i class="coin"></i> <b>+${AR(prize)}</b>` + (place > 3 ? '<br>حاول مرة أخرى لتصعد إلى المنصّة!' : '');
+  $('podium').classList.remove('hidden');
+  audio.play(place <= 3 ? 'win' : 'lose'); audio.startMusic('menu');
+}
+
+// نهاية ضد الوقت: مقارنة بالرقم القياسي والميداليات
+function finishTime(k) {
+  const id = track.course.id, sp = S.cur.gspeed, key = S.run.key, t = k.finishTime, old = progress.records[key], par = parOf(id, sp);
+  const rec = !old || t < old, medal = medalOf(t, id, sp), better = rec && medal && medal !== (old ? medalOf(old, id, sp) : '');
+  if (rec) { progress.records[key] = t; saveGhost(key, S.char, skin(), S.run.rec.a); }
+  grant(-1, (rec ? 10 : 3) + (better ? { '🥇': 40, '🥈': 25, '🥉': 15 }[medal] : 0), rec ? 'رقم جديد' : 'إكمال الحلبة');
+  showMsg(rec ? 'رقم قياسي جديد! ⚡' : `${medal || '🏁'} ${fmtTime(t)}`, 'go');
+  audio.play(rec || medal ? 'win' : 'lose');
+  if (rec) { fx.confetti(k.pos); k.cheer = 60; }
+  const row = (a, b, c = '') => `<tr class="${c}"><td>${a}</td><td>${b[0]}</td><td>${b[1]}</td></tr>`;
+  const next = par.findIndex((p) => t <= p), goal = next < 0 ? 2 : next - 1;
+  S.run.done = row(medal || '🏁', ['زمنك', fmtTime(t)], 'me') + row('⚡', [rec && old ? 'رقمك السابق' : 'أفضل زمن لك', fmtTime(old || t)])
+    + S.laps.map((l, i) => row(AR(i + 1), [`اللفة ${['الأولى', 'الثانية', 'الثالثة'][i]}${l === Math.min(...S.laps) ? ' (الأسرع)' : ''}`, fmtTime(l)])).join('')
+    + (goal >= 0 ? row(['🥇', '🥈', '🥉'][goal], ['الهدف التالي', fmtTime(par[goal])]) : '');
 }
 
 // بطاقات اختيار الحلبة (سباق / معركة)
-let pickTab = null;
 function renderCoursePicker(el, readonly) {
-  const cur = courseById(S.courseId);
-  if (!pickTab || readonly) pickTab = cur.kind;
-  const tabs = `<div class="ptabs">
-    <button class="ptab ${pickTab === 'race' ? 'sel' : ''}" data-tab="race">🏁 سباق</button>
-    <button class="ptab ${pickTab === 'arena' ? 'sel' : ''}" data-tab="arena">⚔️ معركة</button></div>`;
-  const list = COURSES.filter((c) => c.kind === pickTab);
-  el.innerHTML = (readonly ? '' : tabs) + `<div class="pcards">` + (readonly ? [cur] : list).map((c) => `
-    <button class="pcard ${c.id === S.courseId ? 'sel' : ''}" data-id="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}" ${readonly ? 'disabled' : ''}>
-      <span class="pic">${c.icon}</span>
-      <span class="ptxt"><b>${c.name}</b><small>${c.place}</small><em>${c.desc}</em></span>
-    </button>`).join('') + `</div>` + (pickTab === 'arena' && !readonly && S.bmode === 'lives' ? `<p class="phint">في المعركة لكل متسابق ${AR(LIVES)} أرواح ❤️. كل إصابة تُفقده روحاً، وآخر من يبقى يفوز.</p>` : '');
-  // خيارات اللعب: الفرق ونوع المعركة
-  const flagMode = cur.kind === 'arena' && S.bmode === 'flag';
+  const cur = courseById(S.courseId), solo = el.id === 'solo-courses';
+  // في الغرفة: سباق أو معركة. وفي اللعب الفردي أيضاً الكأس وضد الوقت
+  const tab = solo ? S.play : cur.kind, arena = tab === 'arena';
+  const T = [['race', '🏁 سباق'], ['cup', '🏆 كأس'], ['time', '⏱️ ضد الوقت'], ['arena', '⚔️ معركة']].filter((t) => solo || t[0] === 'race' || t[0] === 'arena');
+  let html = readonly ? '' : `<div class="ptabs n${T.length}">${T.map(([k, n]) => `<button class="ptab ${tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>`;
+  // خيارات اللعب
+  const flagMode = arena && S.bmode === 'flag';
   const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
-  let opts = cur.kind === 'arena' ? '' : optRow('سرعة السباق', [['gspeed', 'slow', '🐢 هادئة', S.gspeed === 'slow'], ['gspeed', 'normal', '🚗 عادية', S.gspeed === 'normal'], ['gspeed', 'fast', '🚀 سريعة', S.gspeed === 'fast']]);
-  if (cur.kind === 'arena') opts += optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag']]);
-  if (cur.kind === 'arena' && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
-  opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
+  let opts = arena ? optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag']])
+    : optRow('سرعة السباق', [['gspeed', 'slow', '🐢 هادئة', S.gspeed === 'slow'], ['gspeed', 'normal', '🚗 عادية', S.gspeed === 'normal'], ['gspeed', 'fast', '🚀 سريعة', S.gspeed === 'fast']]);
+  if (solo && tab !== 'time') opts += optRow('المنافسون', [['diff', 'easy', '😊 سهل', S.diff === 'easy'], ['diff', 'normal', '🙂 متوسط', S.diff === 'normal'], ['diff', 'hard', '😈 صعب', S.diff === 'hard']]);
+  if (tab === 'race' || arena) opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
+  if (arena && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
+  if (arena && S.bmode === 'lives') opts += `<p class="phint">❤️ لكل متسابق ${AR(LIVES)} أرواح. كل إصابة تُفقده روحاً، وآخر من يبقى يفوز.</p>`;
   if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
-  else if (S.teams) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${cur.kind === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
-  el.insertAdjacentHTML('afterbegin', `<div class="popts-box">${opts}</div>`); // الخيارات في الأعلى حتى تُرى دون تمرير
+  else if (S.teams && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
+  if (tab === 'cup') opts += '<p class="phint">🏆 سباقات متتالية تجمع فيها النقاط: ١٠ للأول ثم ٨ و٦ و٥ و٤ و٣، وفي النهاية حفل تتويج وجائزة كبيرة.</p>';
+  if (tab === 'time') opts += '<p class="phint">⏱️ وحدك في الحلبة مع ٣ بُسُط ريح. تسابق شبح أفضل محاولة لك، واكسر أزمنة الميداليات.</p>';
+  html += `<div class="popts-box">${opts}</div><div class="pcards">`;
+  if (tab === 'cup') {
+    html += CUPS.map((c) => `<button class="pcard ${c.id === S.cupId ? 'sel' : ''}" data-cup="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}"><span class="pic">${c.icon}</span>
+      <span class="ptxt"><b>${c.name}</b><small>${AR(c.courses.length)} سباقات</small><em>${c.courses.map((i) => courseById(i).name).join(' ← ')}</em></span><span class="medal">${progress.cups[c.id] ? ['🥇', '🥈', '🥉'][progress.cups[c.id] - 1] : ''}</span></button>`).join('');
+  } else {
+    html += (readonly ? [cur] : COURSES.filter((c) => c.kind === (arena ? 'arena' : 'race'))).map((c) => {
+      const rec = tab === 'time' ? progress.records[timeKey(c.id)] : 0;
+      return `<button class="pcard ${c.id === S.courseId ? 'sel' : ''}" data-id="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}" ${readonly ? 'disabled' : ''}>
+      <span class="pic">${c.icon}</span>
+      <span class="ptxt"><b>${c.name}</b><small>${c.place}</small><em>${tab === 'time' ? (rec ? `أفضل زمن لك: ${fmtTime(rec)}` : 'لم تسجّل زمناً بعد') + ` · 🥇 ${fmtTime(parOf(c.id)[0])}` : c.desc}</em></span>${rec ? `<span class="medal">${medalOf(rec, c.id, S.gspeed)}</span>` : ''}
+    </button>`; }).join('');
+  }
+  el.innerHTML = html + '</div>';
   el.querySelectorAll('.popt').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.k === 'gspeed') { S.gspeed = b.dataset.v; localStorageSet('rimal-gspeed', S.gspeed); buildSpeedPicker(); }
+    else if (b.dataset.k === 'diff') { S.diff = b.dataset.v; localStorageSet('rimal-diff', S.diff); buildDiffPicker(); }
     else if (b.dataset.k === 'teams') { S.teams = b.dataset.v === '1'; localStorageSet('rimal-teams', S.teams ? '1' : '0'); if (!S.teams && S.bmode === 'flag') { S.bmode = 'points'; localStorageSet('rimal-bmode', 'points'); } }
     else { S.bmode = b.dataset.v; localStorageSet('rimal-bmode', S.bmode); }
     renderCoursePicker(el, readonly);
     if (net.isHost) broadcastLobby();
-    audio.init(); audio.play('pickup');
+    audio.init(); audio.play('click');
   }));
   el.querySelectorAll('.ptab').forEach((b) => b.addEventListener('click', () => {
-    pickTab = b.dataset.tab;
-    const first = COURSES.find((c) => c.kind === pickTab);
-    if (courseById(S.courseId).kind !== pickTab) selectCourse(first.id);
+    const k = b.dataset.tab, kind = k === 'arena' ? 'arena' : 'race';
+    if (solo) { S.play = k; localStorageSet('rimal-play', k); }
+    if (courseById(S.courseId).kind !== kind) selectCourse(COURSES.find((c) => c.kind === kind).id);
     renderCoursePicker(el, readonly);
+    audio.init(); audio.play('click');
   }));
   el.querySelectorAll('.pcard').forEach((b) => b.addEventListener('click', () => {
-    selectCourse(b.dataset.id);
+    if (b.dataset.cup) { S.cupId = b.dataset.cup; selectCourse(CUPS.find((c) => c.id === S.cupId).courses[0]); } else selectCourse(b.dataset.id);
     renderCoursePicker(el, readonly);
-    audio.init(); audio.play('pickup');
+    audio.init(); audio.play('click');
   }));
-  const go = $('select-go');
-  if (go) go.textContent = courseById(S.courseId).kind === 'arena' ? (S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
+  if (solo) $('select-go').textContent = tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
 }
 
 function selectCourse(id) {
@@ -1464,6 +1755,13 @@ function buildSpeedPicker() {
   });
 }
 
+function buildMusicPicker() {
+  document.querySelectorAll('#music .ctl-opt').forEach((b) => {
+    b.classList.toggle('sel', (b.dataset.mu === '1') === audio.music);
+    b.onclick = () => { audio.init(); if ((b.dataset.mu === '1') !== audio.music) audio.toggleMusic(); buildMusicPicker(); };
+  });
+}
+
 function buildAssistPicker() {
   document.querySelectorAll('#assist .ctl-opt').forEach((b) => {
     b.classList.toggle('sel', (b.dataset.a === '1') === S.assist);
@@ -1478,8 +1776,6 @@ function buildGasPicker() {
       S.battleGas = b.dataset.g;
       localStorageSet('rimal-bgas', S.battleGas);
       buildGasPicker();
-  buildAssistPicker();
-  buildDiffPicker();
       if (S.mode === 'race' && !S.demo) input.setAutoGas(!(isBattle() && S.battleGas === 'manual'));
     };
   });
@@ -1494,8 +1790,10 @@ function setPause(on, by = S.name, remote = false) {
     $('pause-who').textContent = S.solo ? 'اضبط الإعدادات ثم تابع اللعب.' : remote ? `أوقف ${by} اللعبة لجميع اللاعبين.` : 'أوقفتَ اللعبة لجميع اللاعبين.';
     $('pause-settings').appendChild($('settings-block'));
     buildSpeedPicker();
+    $('pause-restart').classList.toggle('hidden', !S.solo || S.run.type === 'cup');
+    if (S.run.type === 'time') $('gsp-box').classList.add('hidden');
     $('pause-menu').classList.remove('hidden');
-    audio.engine(0, false);
+    audio.quiet();
     input.resetTouch();
   } else {
     if (!S.paused || S.resumeT > 0) return;
@@ -1507,16 +1805,19 @@ function setPause(on, by = S.name, remote = false) {
   if (!remote) rsend({ t: 'ev', k: 'pause', on, by: S.name });
 }
 
-function leaveToMenu() {
+function leavePause() {
   S.paused = false; S.resumeT = 0;
   $('pause-menu').classList.add('hidden');
   $('settings-host').appendChild($('settings-block')); $('gsp-box').classList.remove('hidden');
+}
+
+function leaveToMenu() {
+  leavePause();
   input.setAutoGas(true);
   if (net.online) net.close();
   S.solo = true; S.racing = false; S.mode = 'menu'; S.lobby = [];
-  audio.engine(0, false);
+  S.run = { type: 'race' }; S.lastIntro = null;
   showScreen('menu');
-  startDemo();
 }
 
 // ---------- الغرفة (اللعب الجماعي) ----------
@@ -1528,7 +1829,7 @@ async function hostRoom() {
   try {
     const code = await net.host();
     S.solo = false;
-    S.lobby = [{ id: net.id, name: S.name, char: S.char }];
+    S.lobby = [{ id: net.id, name: S.name, char: S.char, skin: skin() }]; S.run = { type: 'race' };
     S.racing = false;
     const base = location.origin + location.pathname;
     const extra = params.get('peerhost') ? `&peerhost=${params.get('peerhost')}&peerport=${params.get('peerport') || ''}&peersecure=${params.get('peersecure') || ''}` : '';
@@ -1548,8 +1849,8 @@ async function joinRoom(code) {
   setStatus('جارٍ الاتصال بالغرفة ' + code + '…');
   try {
     await net.join(code);
-    S.solo = false;
-    net.send({ t: 'hello', name: S.name, char: S.char }, false);
+    S.solo = false; S.run = { type: 'race' };
+    net.send({ t: 'hello', name: S.name, char: S.char, skin: skin() }, false);
     $('room-code').textContent = code;
     $('link').value = location.href;
     setStatus('');
@@ -1563,7 +1864,7 @@ async function joinRoom(code) {
 
 function enterLobby() {
   S.mode = 'lobby';
-  if (!S.demo) startDemo();
+  if (!S.demo || stage.mode) startDemo();
   showScreen('lobby');
   renderLobby();
 }
@@ -1625,7 +1926,7 @@ net.onMessage = (m) => {
     case 'hello': {
       if (!net.isHost) return;
       if (S.lobby.length >= MAX_PLAYERS) { net.sendTo(m.from, { t: 'full' }); return; }
-      if (!S.lobby.find((p) => p.id === m.from)) S.lobby.push({ id: m.from, name: cleanName(m.name), char: (+m.char || 0) % CHARS.length });
+      if (!S.lobby.find((p) => p.id === m.from)) S.lobby.push({ id: m.from, name: cleanName(m.name), char: (+m.char || 0) % CHARS.length, skin: cleanSkin(m.skin) });
       broadcastLobby();
       break;
     }
@@ -1714,7 +2015,7 @@ function frame(now) {
   if (S.slowT > 0) { S.slowT -= raw; if (S.solo) scale = 0.3; }
   for (let i = 0; i < steps; i++) updateRace(raw * scale / steps);
   const dt = raw;
-  if (!S.paused) { boxes.update(dt); fx.update(dt); }
+  if (!S.paused) { boxes.update(dt); coins.update(dt); fx.update(dt); }
   adaptQuality(now - lastReal > 0 ? (now - lastReal) / 1000 : 0); lastReal = now;
   U.uTime.value = (U.uTime.value + raw) % 10000;
   // إحساس السرعة: خطوط هواء عند الأطراف وضبابية خفيفة مع التعزيز
@@ -1726,8 +2027,7 @@ function frame(now) {
 }
 
 initMenu();
-startDemo();
 showScreen('menu');
 requestAnimationFrame(frame);
 // أداة للاختبار الآلي: تشغيل المحاكاة بسرعة دون رسم
-window.__game = { S, net, renderer, scene, camera, fx, get track() { return track; }, projs, input, loadCourse, sim(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updateRace(dt); boxes.update(dt); fx.update(dt); } } };
+window.__game = { S, net, renderer, scene, camera, fx, get track() { return track; }, projs, input, loadCourse, sim(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { if (S.introT > 0 && !this.keepIntro) endIntro(); updateRace(dt); boxes.update(dt); coins.update(dt); fx.update(dt); } }, stage, audio, progress };

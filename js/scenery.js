@@ -276,6 +276,7 @@ export class Builder {
       const dome = new THREE.Mesh(new THREE.SphereGeometry(dr, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), dm);
       dome.position.y = h; dome.scale.y = 1.25; g.add(dome);
     }
+    g.userData.r = Math.max(w, d) * 0.55;
     return this.add(g, x, z, opts.rot !== undefined ? opts.rot : r() * Math.PI * 2);
   }
 
@@ -297,6 +298,7 @@ export class Builder {
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 4, 20), this.m.wall); drum.position.y = 14; g.add(drum);
     const dome = new THREE.Mesh(new THREE.SphereGeometry(9, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), this.m.gold);
     dome.position.y = 16; dome.scale.y = 1.3; g.add(dome);
+    g.userData.r = 15;
     this.g.add(g);
     g.position.set(x, 0, z); g.rotation.y = rot;
     for (const [dx, dz] of [[-16, -16], [16, 16]]) {
@@ -359,6 +361,7 @@ export class Builder {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, mat); m.scale.x = Math.min(1.12, sx / 3); g.add(m);
+    g.userData.r = rad * 0.7;
     return this.add(g, x, z, r() * Math.PI);
   }
 

@@ -33,17 +33,55 @@
   </div>
 
   <!-- القائمة الرئيسية -->
-  <section id="menu" class="screen">
-    <div class="panel">
+  <section id="menu" class="screen side">
+    <div class="brand">
       <h1 class="title">رالي الرمال</h1>
       <p class="subtitle">سباق · صواريخ · صحراء</p>
-      <label class="field">
-        <span>اسمك</span>
-        <input id="name" maxlength="14" placeholder="اكتب اسمك يا بطل" autocomplete="off">
-      </label>
+    </div>
+    <div class="menu-col">
+      <div id="join-box" class="join-box hidden">
+        <div>تمت دعوتك إلى الغرفة <b id="join-code"></b></div>
+        <button id="btn-join" class="btn big gold">انضم إلى السباق 🏁</button>
+      </div>
+      <button id="btn-solo" class="mbtn play"><b>العب الآن</b><small>سباق · كأس · ضد الوقت · معركة</small><span>🏁</span></button>
+      <button id="btn-host" class="mbtn friends"><b>العب مع أصدقائك</b><small>أرسل رابطاً ويدخلون معك</small><span>🌐</span></button>
+      <div class="mrow">
+        <button id="btn-garage" class="mtile"><span>🏎️</span>المرآب</button>
+        <button id="btn-settings" class="mtile"><span>⚙️</span>الإعدادات</button>
+        <button id="btn-help" class="mtile"><span>❓</span>طريقة اللعب</button>
+      </div>
+      <div class="btns small">
+        <button id="btn-join-manual" class="btn ghost">لدي رمز غرفة</button>
+        <button id="btn-fs" class="btn ghost">⛶ ملء الشاشة</button>
+        <button id="btn-install" class="btn ghost hidden">📲 ثبّت اللعبة</button>
+      </div>
+      <p id="status" class="status"></p>
+    </div>
+    <div class="wallet"><i class="coin"></i><b class="wallet-n">٠</b></div>
+  </section>
+
+  <!-- المرآب: المتسابق والطلاء واللهب -->
+  <section id="garage" class="screen side">
+    <div class="panel">
+      <h2 class="title sm">المرآب</h2>
+      <label class="field"><span>اسمك</span><input id="name" maxlength="14" placeholder="اكتب اسمك يا بطل" autocomplete="off"></label>
       <div class="label">اختر متسابقك</div>
       <div id="chars" class="chars"></div>
       <div id="char-info" class="char-info"></div>
+      <div class="label">طلاء السيارة</div>
+      <div id="paints" class="swatches"></div>
+      <div class="label">لهب العوادم</div>
+      <div id="flames" class="swatches"></div>
+      <p id="shop-tip" class="ctl-tip">اجمع الدنانير من الطريق ومن الفوز في السباقات لتفتح ألواناً جديدة.</p>
+      <button id="garage-back" class="btn big gold wide">تم ✓</button>
+    </div>
+    <div class="wallet"><i class="coin"></i><b class="wallet-n">٠</b></div>
+  </section>
+
+  <!-- الإعدادات -->
+  <section id="settings" class="screen side">
+    <div class="panel">
+      <h2 class="title sm">الإعدادات</h2>
       <div id="settings-host"><div id="settings-block">
       <div id="ctl-box" class="ctl-box">
         <div class="label">طريقة التحكم باللمس</div>
@@ -56,10 +94,6 @@
         <p id="ctl-tip" class="ctl-tip"></p>
       </div>
 
-      <div id="join-box" class="join-box hidden">
-        <div>تمت دعوتك إلى الغرفة <b id="join-code"></b></div>
-        <button id="btn-join" class="btn big gold">انضم إلى السباق 🏁</button>
-      </div>
       <div class="label">جودة الرسوم</div>
       <div id="quality" class="ctl q3"></div>
         <div id="gsp-box">
@@ -87,6 +121,11 @@
           </div>
           <p class="ctl-tip">تبقيك على الطريق وتلتف معك في المنعطفات حين لا تلمس المقود. تستطيع دائماً أن توجّه بنفسك، والمساعدة لا تعمل أثناء الانجراف.</p>
         </div>
+        <div class="label">الموسيقى</div>
+        <div id="music" class="ctl q2">
+          <button class="ctl-opt" data-mu="1">🎵 تشغيل</button>
+          <button class="ctl-opt" data-mu="0">🔇 إيقاف</button>
+        </div>
         <div id="bgas-box">
           <div class="label">البنزين في المعارك (اللمس)</div>
           <div id="bgas" class="ctl q2">
@@ -96,24 +135,14 @@
           <p class="ctl-tip">يدوي: لا تتحرك السيارة في ساحة المعركة إلا عند الضغط على ▲ (أو دفع العصا للأمام أو الجانب، أو إبقاء الإصبع على الشاشة في وضع الإيماءات). في السباقات يبقى البنزين تلقائياً.</p>
         </div>
       </div></div>
-      <div class="btns">
-        <button id="btn-host" class="btn big gold">العب مع أصدقائك 🌐</button>
-        <button id="btn-solo" class="btn big">العب ضد الآلي 🤖</button>
-      </div>
-      <div class="btns small">
-        <button id="btn-join-manual" class="btn ghost">لدي رمز غرفة</button>
-        <button id="btn-help" class="btn ghost">طريقة اللعب</button>
-        <button id="btn-fs" class="btn ghost">⛶ ملء الشاشة</button>
-        <button id="btn-install" class="btn ghost hidden">📲 ثبّت اللعبة</button>
-      </div>
-      <p id="status" class="status"></p>
+      <button id="settings-back" class="btn big gold wide">تم ✓</button>
     </div>
   </section>
 
   <!-- اختيار الحلبة -->
   <section id="select" class="screen hidden">
     <div class="panel">
-      <h2 class="title sm">اختر الحلبة</h2>
+      <h2 class="title sm">اختر التحدي</h2>
       <div id="solo-courses" class="courses"></div>
       <div class="btns">
         <button id="select-go" class="btn big gold">ابدأ السباق! 🏁</button>
@@ -171,6 +200,14 @@
         <p>لمسة قصيرة = تصحيح خفيف، واستمرار الضغط = التفاف كامل. للالتفاف الضيق اضغط الفرامل مع التوجيه. وأثناء الانجراف وجّه للداخل لتضييق القوس، وللخارج لتوسيعه.</p>
         <h3>الانجراف والتوربو</h3>
         <p>استمر في الانجراف حتى يتغير لون الشرر: <span class="c1">أزرق</span> ← <span class="c2">برتقالي</span> ← <span class="c3">بنفسجي</span>، ثم أفلت الزر لتنطلق كالبرق! اضغط البنزين قبل كلمة "انطلق" بلحظة لتحصل على انطلاقة توربو.</p>
+        <h3>التلال والقفزات والحيل ✨</h3>
+        <p>تبطئ السيارة صعوداً وتسرع نزولاً، وتطير فوق القمم والمنحدرات المخططة. وأنت في الهواء اضغط <b>انجراف</b> لتؤدي حيلة، فتنطلق بدفعة عند الهبوط.</p>
+        <h3>السحب الهوائي 💨</h3>
+        <p>ابقَ خلف سيارة أخرى قريباً منها ثانية تقريباً، فيشحن الهواء دفعة تتجاوزها بها.</p>
+        <h3>الدنانير <i class="coin"></i></h3>
+        <p>كل دينار تجمعه يزيد سرعتك قليلاً (حتى ١٠)، وتفقد ٣ عند إصابتك. وكل ما تجمعه يُضاف إلى رصيدك لتشتري طلاءً ولهباً من المرآب.</p>
+        <h3>الكأس وضد الوقت 🏆</h3>
+        <p><b>الكأس:</b> عدة سباقات متتالية، نقاطك تتراكم، وفي النهاية حفل تتويج. <b>ضد الوقت:</b> وحدك في الحلبة مع ٣ بُسُط ريح، تسابق شبح أفضل محاولة لك وتفوز بميدالية.</p>
         <h3>صناديق ؟ والأسلحة</h3>
         <ul class="items">
           <li>🦅 <b>صاروخ الصقر</b>: يلاحق المتسابق الذي أمامك</li>
@@ -219,7 +256,7 @@
       <div id="pos" class="pos"></div>
       <div class="mid">
         <div id="lap" class="lap"></div>
-        <div id="time" class="time"></div>
+        <div class="subrow"><div id="time" class="time"></div><div id="coins" class="coins"><i class="coin"></i><b>٠</b></div></div>
       </div>
       <div class="itemwrap"><div id="item" class="item"></div><div id="prot" class="prot"></div></div>
     </div>
@@ -231,12 +268,25 @@
     <canvas id="minimap" width="170" height="170"></canvas>
     <div id="drift" class="drift"><div class="bar"></div></div>
     <div id="msg" class="msg"></div>
+    <div id="toast" class="toast"></div>
     <div id="wrong" class="wrong">⚠ الاتجاه خاطئ!</div>
     <div id="storm" class="stormfx"></div>
     <div id="boostfx" class="boostfx"></div>
     <button id="pause" class="iconbtn quit" title="إيقاف مؤقت">⏸</button>
   </div>
   <button id="mute" class="iconbtn mute" title="الصوت">🔊</button>
+
+  <!-- بطاقة الحلبة في اللقطة الافتتاحية -->
+  <div id="intro" class="intro"><span></span><div><b></b><small></small></div><em id="intro-skip">اضغط للتخطي</em></div>
+
+  <!-- حفل التتويج -->
+  <div id="podium" class="podium hidden">
+    <h2 class="title sm" id="pod-title"></h2>
+    <div class="pod-bottom">
+      <p id="pod-text"></p>
+      <div class="btns row"><button id="pod-again" class="btn big gold">كأس جديدة 🏆</button><button id="pod-menu" class="btn ghost">القائمة الرئيسية</button></div>
+    </div>
+  </div>
 
   <!-- أزرار اللمس -->
   <div id="touch" class="touch hidden" data-mode="buttons">
@@ -262,6 +312,7 @@
       <p id="pause-who" class="status"></p>
       <div class="btns">
         <button id="pause-resume" class="btn big gold">متابعة اللعب ▶</button>
+        <button id="pause-restart" class="btn">إعادة من البداية ↻</button>
       </div>
       <div class="label">الإعدادات</div>
       <div id="pause-settings"></div>
@@ -279,6 +330,7 @@
       <h2 class="title sm">النتائج 🏁</h2>
       <div id="res-team" class="res-team hidden"></div>
       <table><tbody id="res-list"></tbody></table>
+      <div id="res-reward" class="reward"></div>
       <div class="btns">
         <button id="res-again" class="btn big gold">سباق جديد</button>
         <p id="res-wait" class="status wait hidden">بانتظار المضيف لبدء سباق جديد…</p>

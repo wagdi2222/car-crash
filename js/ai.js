@@ -79,6 +79,8 @@ export class Bot {
     }
     // تخفيف البنزين قبل المنعطفات الحادة (إلا أثناء الانجراف أو التوربو)
     const cornerSpeed = Math.max(34, 52 - Math.abs(bend) * 12);
+    // حيلة في الهواء أحياناً
+    if (k.bigAir && k.airT > 0.15 && !k.trick && Math.random() < dt * 2.5) return { up: true, down: false, steer, drift: true, driftPressed: true, fire: false, back: false };
     const up = !(Math.abs(bend) > 0.9 && k.speed > cornerSpeed && !k.drifting && k.boostT <= 0);
     return { up, down: false, steer, drift, driftPressed, fire, back };
   }
