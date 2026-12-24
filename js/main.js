@@ -947,6 +947,8 @@ function chaseCam(k, dt) {
     let dv = Math.atan2(vx, vz) - k.heading; dv = Math.atan2(Math.sin(dv), Math.cos(dv));
     targetYaw += dv * 0.35;
   }
+  // تنظر الكاميرا إلى داخل المنعطف فترى أين ستذهب
+  targetYaw += (k.yawRate || 0) * 0.22;
   if (S.camYaw === undefined) S.camYaw = targetYaw;
   let dy = targetYaw - S.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
   S.camYaw += dy * (1 - Math.exp(-6.5 * dt));

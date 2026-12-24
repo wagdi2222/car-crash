@@ -1,4 +1,6 @@
 // ذكاء المنافسين الآليين
+import { KART_TUNE } from './kart.js';
+
 export class Bot {
   constructor(kart, skill = 0.95) {
     this.k = kart;
@@ -137,6 +139,9 @@ export class Bot {
     let d = want - k.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
     const steer = Math.max(-1, Math.min(1, d * 2.5));
     const down = Math.abs(d) > 2.4 && k.speed < 10;
+    // الهدف داخل دائرة الالتفاف: خفّف السرعة ولفّ لفّة ضيقة، وإلا دار الآلي حوله بلا نهاية
+    const radius = k.speed / (2.3 * (0.3 + 0.6 * KART_TUNE.speed));
+    const tight = !down && k.speed > 7 && Math.abs(d) > 0.25 && tdist < 2.4 * radius * Math.abs(Math.sin(Math.min(Math.abs(d), Math.PI / 2)));
     k.botSpeed = this.skill * 0.92;
 
     let fire = false, back = false;
@@ -155,6 +160,6 @@ export class Bot {
       if (this.itemDelay < -8) fire = true;
       if (fire) this.itemDelay = 0.6 + Math.random() * 1.2;
     }
-    return { up: !down, down, steer, drift: false, driftPressed: false, fire, back };
+    return { up: !down && !tight, down: down || tight, steer, drift: false, driftPressed: false, fire, back };
   }
 }

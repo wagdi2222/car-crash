@@ -121,16 +121,23 @@ export class Input {
       const now = performance.now();
       p.hist.push([now, p.x, p.y]);
       while (p.hist.length > 2 && now - p.hist[0][0] > 160) p.hist.shift();
-      const dx = p.x - p.x0, dy = p.y - p.y0;
+      let dx = p.x - p.x0, dy = p.y - p.y0;
       if (p.role === 'stick') {
         const R = 60;
         const d = Math.hypot(dx, dy) || 1;
-        const k = Math.min(1, R / d);
-        if (this.knobEl) this.knobEl.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
-        this.analog = clamp(-dx / 50, -1, 1);
+        // القاعدة تتبع الإصبع إذا ابتعد، فيستجيب عكس الاتجاه فوراً دون الرجوع لنقطة البداية
+        if (d > R) {
+          p.x0 += dx * (1 - R / d); p.y0 += dy * (1 - R / d);
+          dx = p.x - p.x0; dy = p.y - p.y0;
+          this.showStick(true, p.x0, p.y0);
+        }
+        if (this.knobEl) this.knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+        this.analog = clamp(-dx / 46, -1, 1);
         this.analogBrake = dy > 42;
-        this.analogGas = dy < -18; // دفع العصا للأمام = بنزين (في الوضع اليدوي)
+        // دفع العصا للأمام أو الجانب = بنزين (في الوضع اليدوي)، فلا تتوقف السيارة وسط الالتفاف
+        this.analogGas = dy < 24 && Math.hypot(dx, dy) > 18;
       } else if (p.role === 'steer') {
+        if (Math.abs(dx) > 70) { p.x0 = p.x - Math.sign(dx) * 70; dx = p.x - p.x0; }
         this.analog = clamp(-dx / 70, -1, 1);
         // سحبة سريعة عمودية = إطلاق السلاح
         const [t0, , y0] = p.hist[0];
@@ -184,6 +191,7 @@ export class Input {
     const left = k.has('ArrowLeft') || k.has('KeyA') || t.left;
     const right = k.has('ArrowRight') || k.has('KeyD') || t.right;
     let steer = (left ? 1 : 0) - (right ? 1 : 0);
+    const digital = steer !== 0; // أزرار أو لوحة مفاتيح: لا درجات بين الصفر والواحد
     if (this.isTouch && steer === 0) {
       if (this.mode === 'stick' || this.mode === 'gesture') {
         // منحنى استجابة: دقة أكبر قرب المنتصف، وتوجيه كامل عند الطرف
@@ -209,6 +217,6 @@ export class Input {
     const back = down || (fire && this.fireBack);
     this.firePressed = false;
     if (fire) this.fireBack = false;
-    return { up, down, steer, drift, driftPressed, fire, back };
+    return { up, down, steer, digital, drift, driftPressed, fire, back };
   }
 }

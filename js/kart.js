@@ -366,9 +366,11 @@ export class Kart {
     if (this.stormT > 0) max *= 0.72;
 
     const grounded = this.y <= 0.001;
-    // توجيه ناعم: يصل المقود لأقصاه خلال ~٠٫٢٥ ثانية بدل القفز فوراً (أزرار ولوحة مفاتيح)
     const st = this.spinT > 0 ? 0 : inp.steer;
-    const rate = (Math.abs(st) < Math.abs(this.steerS) || Math.sign(st) !== Math.sign(this.steerS) ? 8 : 4) * dt;
+    // المقود: الأزرار تبدأ بلفّة خفيفة ثم تشتد مع الاستمرار (لمسة قصيرة = تصحيح دقيق)،
+    // والعصا تتبع الإصبع مباشرة، والعودة للمنتصف أو العكس سريعة في الحالتين
+    const easing = Math.abs(st) < Math.abs(this.steerS) || st * this.steerS < 0;
+    const rate = (easing ? 14 : !inp.digital ? 9 : Math.abs(this.steerS) < 0.45 ? 6 : 2.6) * dt;
     this.steerS += Math.max(-rate, Math.min(rate, st - this.steerS));
     const steer = this.steerS;
     // تشبّث الإطارات: قوي على الطريق، أضعف على الرمل، ضعيف في الانجراف
@@ -396,7 +398,9 @@ export class Kart {
         this.revHold = 0;
       } else if (inp.down) {
         // الفرامل أولاً، ثم الرجوع للخلف فقط بعد التوقف وإبقاء الزر مضغوطاً
-        if (this.speed > 0.5) { this.speed = Math.max(0, this.speed - BRAKE * dt); this.revHold = 0; }
+        // الفرملة مع التوجيه أخف، فتبقى السيارة تتحرك وتلتف التفافاً ضيقاً
+        const br = BRAKE * (Math.abs(steer) > 0.3 ? 0.4 * Math.min(1, KART_TUNE.speed * 1.25) : 1);
+        if (this.speed > 0.5) { this.speed = Math.max(0, this.speed - br * dt); this.revHold = 0; }
         else {
           this.revHold = (this.revHold || 0) + dt;
           if (this.revHold > 0.25) this.speed = Math.max(REV, this.speed - acc * 0.7 * dt);
@@ -417,11 +421,11 @@ export class Kart {
 
       // سرعة الالتفاف المطلوبة: تقل عند التوقف (لا تلتف السيارة وهي واقفة) وقليلاً عند السرعة القصوى
       const v = Math.abs(this.speed);
-      const lowF = Math.min(1, v / 7);
+      const lowF = Math.min(1, v / 5);
       let yawT;
       if (this.drifting) {
         const into = st * this.driftDir; // -1..1
-        yawT = this.driftDir * (1.4 + 0.85 * into) * turn;
+        yawT = this.driftDir * (1.35 + 1.05 * into) * turn; // للداخل = أضيق، وللخارج = شبه مستقيم
         grip = this.offroad ? 4 : 6;
         this.driftT += dt * (1 + Math.max(0, into) * 0.5) * (this.offroad ? 0.5 : 1);
         const lvl = this.driftT > 2.6 ? 3 : this.driftT > 1.6 ? 2 : this.driftT > 0.7 ? 1 : 0;
@@ -432,12 +436,14 @@ export class Kart {
         }
       } else {
         const hiF = 1 - 0.25 * Math.min(1, v / MAX_SPEED);
-        yawT = steer * 2.55 * turn * hiF;
+        yawT = steer * 2.55 * turn * hiF * (inp.down && this.speed > 0 ? 1.4 : 1);
       }
       yawT *= lowF * Math.sign(this.speed || 1);
       if (!grounded) yawT *= 0.45; // تحكم محدود في الهواء
       // للمقود وزن: الالتفاف يبدأ ويتوقف بسلاسة
-      this.yawRate += (yawT - this.yawRate) * (1 - Math.exp(-8 * dt));
+      // ويتوقف أسرع مما يبدأ: عند رفع الإصبع تستقيم السيارة فوراً
+      const settle = Math.abs(yawT) < Math.abs(this.yawRate) || yawT * this.yawRate < 0;
+      this.yawRate += (yawT - this.yawRate) * (1 - Math.exp(-(settle ? 18 : 9) * dt));
       if (Math.abs(this.yawRate) < 1e-4) this.yawRate = 0;
       // عند الالتفاف تبقى حركة السيارة في اتجاهها القديم لحظة، فيظهر انزلاق جانبي طبيعي
       const d = this.yawRate * dt;
