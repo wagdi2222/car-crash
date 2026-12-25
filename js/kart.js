@@ -299,6 +299,13 @@ export class Kart {
   get fwd() { return new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)); }
   get right() { return new THREE.Vector3(-Math.cos(this.heading), 0, Math.sin(this.heading)); }
 
+  // وقوف تام: يلغي كل حركة وزاوية باقية (دوران الإصابة، الانجراف، حيلة الهواء)، فلا تنطلق السيارة وهي ملفوفة
+  settle() {
+    this.speed = this.vlat = this.yawRate = this.steerS = this.y = this.vy = this.gv = this.airT = this.px = this.pz = 0;
+    this.spinT = this.spinAng = this.spinEnd = this.driftVis = this.driftT = this.driftLvl = this.boostT = this.trick = this.trickT = this.revHold = 0;
+    this.drifting = this.driftArm = this.bigAir = false; this.body.rotation.set(0, 0, 0);
+  }
+
   place(track, slot, total) {
     // موضع الانطلاق تحدده الحلبة (صفوف خلف الخط، أو دائرة في ساحة المعركة)
     const s = track.spawn(slot, total);
@@ -392,13 +399,15 @@ export class Kart {
     const prevSpeed = this.speed;
 
     if (this.spinT > 0) {
+      // عدد صحيح من اللفات: تنتهي وهي باتجاه سيرها دون قفزة مفاجئة
+      if (!this.spinEnd) this.spinEnd = Math.max(1, Math.round((this.spinAng + this.spinT * 14) / (Math.PI * 2))) * Math.PI * 2;
+      this.spinAng += (this.spinEnd - this.spinAng) * Math.min(1, dt / this.spinT);
       this.spinT -= dt;
-      this.spinAng += dt * 14;
       this.speed *= Math.pow(0.2, dt);
       grip = 3;
       this.yawRate = 0;
-      if (this.spinT <= 0) this.spinAng = 0;
     } else {
+      this.spinAng = this.spinEnd = 0;
       // المحرك: تسارع قوي من التوقف يخفّ قرب السرعة القصوى (مثل محرك حقيقي)
       if (this.boostT > 0 && this.speed < max) this.speed = Math.min(max, this.speed + 90 * KART_TUNE.speed * dt);
       if (inp.up) {
@@ -608,7 +617,7 @@ export class Kart {
     this.powT = fl & F.POW ? 1 : 0;
     this.sleepT = fl & F.SLEEP ? 1 : 0;
     if (fl & F.TRICK) { if (this.trickT <= 0) { this.trickT = 0.6; this.trickDir = 0; } this.trickT = Math.max(0.01, this.trickT - dt); } else this.trickT = 0;
-    if (fl & F.SPIN) this.spinAng += dt * 14; else this.spinAng = 0;
+    if (fl & F.SPIN) this.spinAng += dt * 14; else if (this.spinAng) { const left = Math.PI * 2 - this.spinAng % (Math.PI * 2); this.spinAng = left < dt * 14 ? 0 : this.spinAng + dt * 14; } // يكمل لفّته ثم يستقيم
     if (fx) {
       const f = this.fwd;
       const back = this.pos.clone().addScaledVector(f, -1.6);

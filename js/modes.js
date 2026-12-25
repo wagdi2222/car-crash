@@ -34,7 +34,7 @@ export class Ball {
     for (const k of this.L.S.karts.values()) {
       if (k.team < 0) continue;
       const [a, b] = spots[n[k.team]++ % 4], s = k.team ? 1 : -1; if (!k.owned && !all) continue;
-      k.pos.set(s * t.hw * a, 0, t.hd * b); k.heading = Math.atan2(-k.pos.x, -k.pos.z); k.speed = k.vlat = k.y = k.vy = 0; k.drifting = false; k.spinT = 0; k.spinAng = 0; k.boostT = 0; k.px = k.pz = 0;
+      k.pos.set(s * t.hw * a, 0, t.hd * b); k.heading = Math.atan2(-k.pos.x, -k.pos.z); k.settle();
       if (k.target) Object.assign(k.target, { x: k.pos.x, z: k.pos.z, h: k.heading });
       k.syncMesh(0);
     }

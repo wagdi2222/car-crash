@@ -102,7 +102,7 @@ export class Adventure {
   }
 
   mesh(geo, mat, x = 0, y = 0, z = 0, parent = this.root) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; }
-  place(x, z, h) { const k = this.me; k.pos.set(x, 0, z); k.heading = h; k.speed = 0; k.vlat = 0; k.yawRate = 0; k.y = 0; k.vy = 0; k.spinT = 0; k.drifting = false; k.boostT = 0; k.syncMesh(0); this.G.S.camYaw = h; this.G.camera.position.set(x - Math.sin(h) * 9, 4, z - Math.cos(h) * 9); }
+  place(x, z, h) { const k = this.me; k.pos.set(x, 0, z); k.heading = h; k.settle(); k.syncMesh(0); this.G.S.camYaw = h; this.G.camera.position.set(x - Math.sin(h) * 9, 4, z - Math.cos(h) * 9); }
 
   // ---------- فوانيس البرج ----------
   setupTower() {
