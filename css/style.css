@@ -308,6 +308,7 @@ body.touchmode .drift { bottom: 150px; }
 .mbtn > span { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); font-size: 34px; }
 .mbtn.play { color: var(--ink); background: linear-gradient(180deg, #ffdf86, #e59d1b); box-shadow: 0 5px 0 #8a5404, 0 10px 26px rgba(0, 0, 0, .45); }
 .mbtn.play b { font-size: 27px; }
+.mbtn.tales { background: linear-gradient(180deg, #a04ad0, #5a1f86); box-shadow: 0 5px 0 #34104f, 0 10px 26px rgba(0, 0, 0, .4); }
 .mbtn:hover, .mtile:hover { filter: brightness(1.08); }
 .mbtn:active { transform: translateY(4px); }
 .mrow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -438,3 +439,28 @@ body:not(.racing) .mute { top: max(12px, env(safe-area-inset-top, 0px)); bottom:
 .rides .sw span { font-size: 30px; line-height: 1.25; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .5)); }
 .rides .sw b { white-space: nowrap; }
 .rides { grid-template-columns: repeat(4, 1fr); }
+
+/* جولة المغامرات: تبويبات ستة، وصندوق الحوار، وواجهة التجول */
+.ptabs.n6 { grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.ptabs.n6 .ptab { font-size: 13px; padding: 9px 2px; }
+@media (max-width: 560px) { .ptabs.n6 { grid-template-columns: repeat(3, 1fr); } }
+.pcard.quest.boss { box-shadow: 0 0 0 2px #b04cff inset; }
+.talk { position: fixed; z-index: 7; left: 50%; bottom: max(18px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(760px, calc(100% - 28px)); display: flex; align-items: center; gap: 14px; padding: 14px 18px; background: linear-gradient(180deg, rgba(48, 20, 66, .95), rgba(28, 12, 40, .97)); border: 3px solid var(--gold); border-radius: 22px; box-shadow: 0 10px 34px rgba(0, 0, 0, .5); animation: talkin .3s ease-out; }
+.talk.hidden { display: none; }
+@keyframes talkin { from { opacity: 0; transform: translate(-50%, 24px); } }
+.talk .tav { flex: none; width: 58px; height: 58px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 32px; background: radial-gradient(circle, #7a3a9a, #3a1450); border: 2px solid var(--gold); }
+.talk .tbody { flex: 1; min-width: 0; }
+.talk .tbody b { color: var(--gold); font-family: Lalezar, Cairo, sans-serif; font-weight: 400; font-size: 22px; line-height: 1.2; }
+.talk .tbody p { margin: 2px 0 0; font-size: 17px; line-height: 1.6; min-height: 3.2em; }
+.talk .tbtns { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.talk .btn { padding: 9px 16px; font-size: 16px; white-space: nowrap; margin: 0; }
+body.talking .hud, body.talking .touch { visibility: hidden; }
+.hud.adv .standings { display: none; }
+.time.low { color: #ff6a4a; }
+@media (max-width: 560px) { .talk { flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px; } .talk .tav { width: 44px; height: 44px; font-size: 24px; } .talk .tbody { flex: 1 1 70%; } .talk .tbody p { font-size: 16px; } .talk .tbtns { flex: 1 1 100%; flex-direction: row; } .talk .tbtns .btn { flex: 1; } }
+@media (max-height: 500px) { .talk { padding: 8px 14px; bottom: 8px; } .talk .tbody p { font-size: 15px; line-height: 1.5; min-height: 3em; } .talk .tbody b { font-size: 18px; } .talk .btn { padding: 6px 14px; font-size: 14px; } .talk .tav { width: 44px; height: 44px; font-size: 24px; } }
+/* في الوضع الرأسي ينزل زرا الصوت والإيقاف تحت سطر الهدف */
+@media (max-aspect-ratio: 9/10) {
+  body.touchmode.racing .hasgoal ~ .mute { top: 142px; }
+  body.touchmode.racing .hasgoal .quit { top: 190px; }
+}

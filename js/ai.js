@@ -169,6 +169,7 @@ export class Bot {
       if (this.itemDelay < -8) fire = true;
       if (fire) this.itemDelay = 0.6 + Math.random() * 1.2;
     }
+    if (this.hold) fire = false; // ليس دوره في الهجوم
     return { up: !down && !tight, down: down || tight, steer, drift: false, driftPressed: false, fire, back };
   }
 }

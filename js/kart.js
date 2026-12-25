@@ -575,6 +575,7 @@ export class Kart {
     }
 
     // حدود الحلبة والعوائق
+    this.wallV = 0;
     const b = track.bound(this);
     // على الجدار: تنزلق بمحاذاته وتفقد قليلاً من السرعة بدل التوقف
     if (b.wall) { this.speed *= Math.pow(0.7, dt); this.vlat *= 0.3; ev.wall = true; }

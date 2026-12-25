@@ -25,6 +25,8 @@ export const progress = {
   rides: new Set([0, ...arr(P.b, RIDES.length)]),
   paint: 0, flame: 0, ride: 0,
   cups: P.c && typeof P.c === 'object' ? P.c : {}, records: P.r && typeof P.r === 'object' ? P.r : {},
+  // جولة المغامرات: المهمات المنجزة والكنوز المكتشفة
+  tales: { done: (P.t && Array.isArray(P.t.d) ? P.t.d : []).filter((x) => typeof x === 'string'), chests: arr(P.t && P.t.c, 40), seen: !!(P.t && P.t.i) },
   stars: P.s && typeof P.s === 'object' ? P.s : {},
 };
 if (progress.paints.has(P.sp)) progress.paint = P.sp;
@@ -32,7 +34,7 @@ if (progress.flames.has(P.sf)) progress.flame = P.sf;
 if (progress.rides.has(P.sb)) progress.ride = P.sb;
 export function save() {
   const g = progress;
-  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, b: [...g.rides], sb: g.ride, c: g.cups, r: g.records, s: g.stars }));
+  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, b: [...g.rides], sb: g.ride, c: g.cups, r: g.records, s: g.stars, t: { d: g.tales.done, c: g.tales.chests, i: g.tales.seen ? 1 : 0 } }));
 }
 export const skin = () => [progress.paint, progress.flame, progress.ride];
 // ما يصل من الشبكة يُتحقق منه قبل استخدامه

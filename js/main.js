@@ -21,6 +21,7 @@ import { Coins } from './coins.js';
 import { Stage } from './stage.js';
 import { STAGES, GOALS, MAX_STARS, starsOf, totalStars, isOpen, nextStage, starRow, reach, stageResult } from './journey.js';
 import { Hazards } from './hazards.js';
+import { Adventure, QUESTS, LANTERNS, CHESTS, questDone, questOpen, lanternCount } from './adventure.js';
 import { OWN_BODY } from './looks.js';
 import { progress, RIDES, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
 
@@ -224,8 +225,9 @@ const S = {
   lastLap: 1, resultsShown: false, resultsT: 0,
   camShake: 0, demoCamT: 0, demoFocus: 0,
   // نوع اللعب الفردي: سباق، كأس، ضد الوقت، معركة
-  play: ['trip', 'race', 'cup', 'time', 'arena'].includes(localStorageGet('rimal-play')) ? localStorageGet('rimal-play') : 'race',
-  cupId: 'sands', stageId: '',
+  play: ['trip', 'adv', 'race', 'cup', 'time', 'arena'].includes(localStorageGet('rimal-play')) ? localStorageGet('rimal-play') : 'race',
+  cupId: 'sands', stageId: '', questId: '',
+  adv: null, // جولة المغامرات الجارية
   run: { type: 'race' }, // الجولة الجارية (وفيها حالة الكأس أو ضد الوقت)
   introT: 0, got: 0, rewarded: true, lapT: 0, laps: [], lastPos: -1,
 };
@@ -240,7 +242,7 @@ const BATTLE_SPEED = 0.45;
 const matchSpeed = () => (courseById(S.courseId).kind === 'arena' ? BATTLE_SPEED : GSPEED[S.cur.gspeed] || GSPEED.normal);
 const isPoints = () => isBattle() && S.cur.bmode === 'points';
 // زميلان في الفريق نفسه؟ (الأسلحة لا تصيب الزملاء)
-const sameTeam = (a, b) => S.cur.teams && a && b && a !== b && a.team >= 0 && a.team === b.team;
+const sameTeam = (a, b) => a && b && a !== b && ((S.cur.teams && a.team >= 0 && a.team === b.team) || (!!a.gang && a.gang === b.gang));
 projs.friend = (ownerId, kart) => sameTeam(S.karts.get(ownerId), kart);
 const isAuth = () => S.solo || net.isHost; // من يدير حالة الراية
 // رسائل السباق لا تُرسل في وضع العرض التجريبي أو اللعب الفردي
@@ -249,6 +251,7 @@ const rsend = (msg) => { if (!S.solo && !S.demo) net.send(msg); };
 // ---------- السباق ----------
 function clearRace() {
   audio.quiet();
+  if (S.adv) { S.adv.dispose(); S.adv = null; }
   if (S.ghost) { S.ghost.k.dispose(scene); S.ghost = null; }
   for (const k of S.karts.values()) k.dispose(scene);
   S.karts.clear(); S.ais.clear(); S.me = null;
@@ -295,7 +298,8 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     else if (!demo && courseById(courseId).kind === 'arena') addMarker(k);
   });
   if (isFlag()) setupFlag();
-  S.countdown = demo ? 0.01 : 3.9;
+  const adv = !demo && S.solo && S.run.type === 'adv';
+  S.countdown = demo || adv ? 0.01 : 3.9;
   S.started = false; S.raceT = 0; S.revT = 0; S.lastLap = 1;
   S.resultsShown = false;
   S.introT = 0; S.got = 0; S.rewarded = demo; S.turbos = S.flips = 0; S.lapT = 0; S.laps = []; S.lastPos = -1; S.camG = S.lookG = undefined;
@@ -319,13 +323,27 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     input.setAutoGas(!(isBattle() && S.battleGas === 'manual'));
     S.paused = false; S.resumeT = 0;
     $('pause-menu').classList.add('hidden');
-    audio.startMusic(isBattle() ? 'battle' : track.course.id === 'night' ? 'canyon' : track.theme.scenery);
+    if (adv) S.adv = new Adventure(advLinks());
+    $('hud').classList.toggle('adv', adv);
+    audio.startMusic(adv ? 'desert' : isBattle() ? 'battle' : track.course.id === 'night' ? 'canyon' : track.theme.scenery);
     if (isTime()) setupTimeTrial();
     // إعادة الحلبة نفسها لا تحتاج إلى اللقطة الافتتاحية مرة أخرى
     const introKey = courseId + S.run.type + (S.run.st ? S.run.st.id : ''), sg = stageNow();
-    if (!S.solo || S.lastIntro !== introKey) startIntro(); else showMsg(sg ? sg.name : track.course.name, 'lap');
-    S.lastIntro = introKey; goalKey = ''; $('goal').classList.toggle('hidden', !sg); $('hud').classList.toggle('hasgoal', !!sg);
+    if (!S.solo || S.lastIntro !== introKey) startIntro(); else if (!adv) showMsg(sg ? sg.name : track.course.name, 'lap');
+    S.lastIntro = introKey; goalKey = ''; $('goal').classList.toggle('hidden', !sg); $('hud').classList.toggle('hasgoal', !!sg); advKey = '';
   }
+}
+
+// ما تحتاجه جولة المغامرات من اللعبة
+function advLinks() {
+  return {
+    S, scene, camera, track, fx, audio, showMsg, toast, wallet: showWallet, hurt: (k, by) => onHitLocal(k, by, 'genie'), kill: eliminate, quiet: () => { audio.quiet(); input.resetTouch(); },
+    speed: (v) => { KART_TUNE.speed = v; }, music: (m) => audio.startMusic(m),
+    boxes: (on) => boxes.list.forEach((b) => { b.active = on; b.m.visible = on; b.t = on ? 0 : 1e9; }),
+    clearShots: () => { for (const id of [...projs.list.keys()]) projs.remove(id, false); },
+    addKart: (r) => { const k = new Kart(scene, { owned: true, ...r }); S.karts.set(k.id, k); addMarker(k); return k; },
+    removeKart: (k) => { S.karts.delete(k.id); S.ais.delete(k.id); k.dispose(scene); },
+  };
 }
 
 // ---------- اللقطة الافتتاحية ----------
@@ -337,7 +355,7 @@ function startIntro() {
   el.querySelector('b').textContent = c.name;
   const sg = stageNow();
   if (sg) { el.querySelector('b').textContent = `المرحلة ${AR(STAGES.indexOf(sg) + 1)}: ${sg.name}`; el.querySelector('small').textContent = `${GOALS[sg.goal].icon} ${GOALS[sg.goal].text(sg)}`; }
-  else el.querySelector('small').textContent = (cup ? `${cup.cup.name} · السباق ${AR(cup.i + 1)} من ${AR(cup.cup.courses.length)}` : S.solo && S.run.type === 'time' ? 'ضد الوقت' : c.place) + (isBattle() ? '' : ` · ${AR(LAPS)} لفات`);
+  else el.querySelector('small').textContent = (cup ? `${cup.cup.name} · السباق ${AR(cup.i + 1)} من ${AR(cup.cup.courses.length)}` : S.solo && S.run.type === 'time' ? 'ضد الوقت' : S.adv ? 'جولة المغامرات' : c.place) + (isBattle() ? '' : ` · ${AR(LAPS)} لفات`);
   $('intro-skip').classList.toggle('hidden', !S.solo);
 }
 function endIntro() { S.introT = 0; document.body.classList.remove('intro-on'); }
@@ -389,7 +407,7 @@ function updateCoins(k) {
   if (!c) return;
   k.coins = Math.min(MAX_COINS, k.coins + 1);
   fx.coin(c);
-  if (k === S.me) { S.got++; audio.play('coin'); }
+  if (k === S.me) { S.got++; audio.play('coin'); if (S.adv) { earn(1); showWallet(); } }
 }
 
 // مكافأة نهاية الجولة: دنانير المركز + ما جُمع من الطريق
@@ -501,6 +519,11 @@ function updateRace(dt) {
     if (S.introT <= 0) endIntro();
     return;
   }
+  if (S.adv) {
+    if (!S.adv.arrived) S.adv.arrive(S.questId);
+    const look = S.adv.scene(dt); // حوار أو مشهد: القيادة متوقفة
+    if (look) { input.read(); followSun(look); return; }
+  }
   let inp = me ? input.read() : NOINPUT;
 
   if (!S.started) {
@@ -512,9 +535,9 @@ function updateRace(dt) {
     if (me && inp.up) S.revT += dt; else S.revT = 0;
     if (S.countdown <= 0) {
       S.started = true;
-      if (!S.demo) { showMsg('انطلق!', 'go'); audio.play('go'); }
+      if (!S.demo && !S.adv) { showMsg('انطلق!', 'go'); audio.play('go'); }
       if (me && S.revT > 0 && S.revT < 0.9) { me.boost(1.3); audio.play('boost'); toast('انطلاقة مثالية! 🔥'); }
-      if (!S.demo) audio.cheer(2.2);
+      if (!S.demo && !S.adv) audio.cheer(2.2);
       if (!S.demo && hazards.cfg && hazards.on) setTimeout(() => { if (S.started && !S.demo && S.raceT < 8) toast(hazards.cfg.tip, 2600); }, 1500);
     }
     inp = NOINPUT;
@@ -551,7 +574,7 @@ function updateRace(dt) {
     } else k.updateRemote(dt, fx);
   }
   if (isFlag()) updateFlag(dt);
-  if (isBattle() && S.started) checkBattleEnd(dt, rank);
+  if (isBattle() && S.started && !S.adv) checkBattleEnd(dt, rank);
 
   // تصادم السيارات
   const arr = [...S.karts.values()];
@@ -601,6 +624,8 @@ function updateRace(dt) {
     if (real) onHitLocal(k, p.owner, p.type); else if (k === me) audio.play('shield');
     soundAt(p.pos, 'boom');
   }
+
+  if (S.adv && S.started) S.adv.update(dt);
 
   // الإرسال للشبكة
   if (!S.solo && !S.demo) {
@@ -711,12 +736,14 @@ function onMyEvents(ev) {
   if (ev.driftLvl) audio.play('lvl');
   if (ev.driftBoost) S.turbos++;
   if (ev.driftBoost || ev.pad) { audio.play('boost'); S.camShake = 0.15; }
+  if (ev.wall && S.adv) S.adv.wall();
   if (ev.wall && !(S.wallT > S.raceT)) { S.wallT = S.raceT + 0.5; if (Math.abs(S.me.speed) > 12) { audio.play('wall'); S.camShake = Math.max(S.camShake || 0, 0.12); } }
 }
 
 // إصابة حقيقية لسيارة نملكها. by = من أصابها
 function onHitLocal(k, by, w) {
   if (k === S.me) { audio.play('hit'); S.camShake = 0.5; }
+  if (S.adv) { if (by === S.me.id && k !== S.me) onMyScore(k); S.adv.onHit(k, by); return; }
   if (isBattle()) feedHit(by, k.id, w);
   if (isPoints()) {
     // نمط النقاط: من يصيب يكسب نقطة، والمصاب يدور ثم يكمل مع حماية قصيرة
@@ -1303,6 +1330,7 @@ function drawMinimap() {
     const [fx2, fy2] = mmT(FLAG.x, FLAG.z);
     mmc.font = '14px sans-serif'; mmc.textAlign = 'center'; mmc.textBaseline = 'middle'; mmc.fillText('🚩', fx2, fy2 - 6);
   }
+  if (S.adv) S.adv.drawMap(mmc, mmT);
   for (const k of S.karts.values()) {
     if (k.out) continue;
     const [x, y] = mmT(k.pos.x, k.pos.z);
@@ -1321,12 +1349,16 @@ function drawMinimap() {
   }
 }
 
-let coinKey = -1, rouletteT = 0, standT = 0, itemKey = null, protKey = '', tbKey = '', dangerBeep = 0;
+let advKey = '', coinKey = -1, rouletteT = 0, standT = 0, itemKey = null, protKey = '', tbKey = '', dangerBeep = 0;
 function updateHUD(rank, dt) {
   const me = S.me;
   if (!me) return;
   const battle = isBattle();
-  if (battle) {
+  if (S.adv) {
+    const h = S.adv.hud(), key = h.lap + h.goal;
+    $('time').textContent = h.time; $('time').classList.toggle('low', !!h.low);
+    if (key !== advKey) { advKey = key; $('lap').textContent = h.lap; $('goal').innerHTML = h.goal; $('goal').classList.toggle('hidden', !h.goal); $('hud').classList.toggle('hasgoal', !!h.goal); }
+  } else if (battle) {
     $('lap').innerHTML = isPoints() ? `🎯 ${AR(me.hits)} / ${AR(POINTS_TO_WIN)}` : isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(Math.max(0, (stageNow() ? MAX_LIVES : LIVES) - me.lives));
     $('time').textContent = fmtTime(Math.max(0, S.battleT)).slice(0, -3);
   } else {
@@ -1346,7 +1378,7 @@ function updateHUD(rank, dt) {
   }
   const solo1 = isTime();
   updateGoal();
-  $('pos').classList.toggle('hidden', solo1); $('coins').classList.toggle('hidden', battle);
+  $('pos').classList.toggle('hidden', solo1 || !!S.adv); $('coins').classList.toggle('hidden', battle && !S.adv); if (!S.adv) $('time').classList.remove('low');
   if (coinKey !== me.coins) { const el = $('coins'); el.lastElementChild.textContent = AR(me.coins); el.classList.toggle('full', me.coins >= MAX_COINS); el.classList.remove('pop'); void el.offsetWidth; if (me.coins > coinKey) el.classList.add('pop'); coinKey = me.coins; }
   // السلاح
   const box = $('item');
@@ -1393,7 +1425,9 @@ function updateHUD(rank, dt) {
   };
   const obj = $('objective');
   const goal = isFlag() && !me.out ? flagGoal(me) : null;
-  if (goal && FLAG.carrier !== null && FLAG.carrier !== me.id && !sameTeam(S.karts.get(FLAG.carrier), me)) pointAt(obj, goal.x, goal.z, '🏃 حامل الراية');
+  const at = S.adv && S.adv.target();
+  if (S.adv) { if (at) pointAt(obj, at.x, at.z, `${at.t} ${AR(Math.round(Math.hypot(at.x - me.pos.x, at.z - me.pos.z)))}م`); else obj.classList.remove('show'); }
+  else if (goal && FLAG.carrier !== null && FLAG.carrier !== me.id && !sameTeam(S.karts.get(FLAG.carrier), me)) pointAt(obj, goal.x, goal.z, '🏃 حامل الراية');
   else if (goal) pointAt(obj, goal.x, goal.z, FLAG.carrier === me.id ? `🏁 قاعدتك ${AR(Math.round(Math.hypot(goal.x - me.pos.x, goal.z - me.pos.z)))}م` : `🚩 الراية ${AR(Math.round(Math.hypot(goal.x - me.pos.x, goal.z - me.pos.z)))}م`);
   else if (isBattle() && !me.out) {
     // رادار: سهم نحو أقرب خصم حتى لا تضيع في الساحة الواسعة
@@ -1403,7 +1437,7 @@ function updateHUD(rank, dt) {
     else obj.classList.remove('show');
   }
   else obj.classList.remove('show');
-  obj.classList.toggle('enemy', isBattle() && !isFlag());
+  obj.classList.toggle('enemy', isBattle() && !isFlag() && !(S.adv && !(S.adv.q && S.adv.q.d.fight)));
   // علامة القفل: من سيلاحقه صقرك إن أطلقته الآن
   const lockT = me.item === 'missile' && !me.rolling ? nearestKart(S.karts, me.pos, me.id, null, projs.friend) : null;
   lockMark.visible = !!lockT;
@@ -1590,16 +1624,19 @@ function initMenu() {
   }
   $('btn-solo').onclick = () => {
     readName(); audio.init();
-    const kind = S.play === 'arena' ? 'arena' : 'race';
-    if (S.play === 'trip') pickStage(); else if (courseById(S.courseId).kind !== kind) S.courseId = COURSES.find((c) => c.kind === kind).id;
+    fitCourse(S.play);
     showScreen('select');
     renderCoursePicker($('solo-courses'), false);
     showStage();
   };
+  $('btn-adv').onclick = () => { S.play = 'adv'; localStorageSet('rimal-play', 'adv'); $('btn-solo').click(); };
   $('select-go').onclick = () => startSolo();
   $('pod-menu').onclick = () => leaveToMenu();
   $('pod-again').onclick = () => { S.lastIntro = null; startSolo(); };
-  $('pause-restart').onclick = () => { leavePause(); startSolo(); };
+  $('pause-restart').onclick = () => { leavePause(); if (S.adv) S.adv.retry(); else startSolo(); };
+  $('pause-drop').onclick = () => { leavePause(); if (S.adv) S.adv.drop(); };
+  $('talk-go').onclick = (e) => { e.stopPropagation(); if (S.adv) S.adv.answer(true); };
+  $('talk-no').onclick = (e) => { e.stopPropagation(); if (S.adv) S.adv.answer(false); };
   $('btn-host').onclick = hostRoom;
   $('btn-join').onclick = () => joinRoom(roomParam);
   $('btn-join-manual').onclick = () => {
@@ -1619,6 +1656,12 @@ function initMenu() {
   $('pause-quit').onclick = () => leaveToMenu();
   $('pause-sound').onclick = () => { audio.init(); audio.toggleMute(); updateSoundLabels(); };
   addEventListener('keydown', (e) => {
+    // في الحوار: Enter أو المسافة للمتابعة، وEsc للاعتذار
+    if (S.adv && S.adv.talk && !S.paused) {
+      if (['Enter', 'Space', 'KeyF'].includes(e.code)) { e.preventDefault(); if (!e.repeat) S.adv.answer(true); } else if (e.code === 'Escape') S.adv.answer(false);
+      return;
+    }
+    if (S.adv && S.adv.cut) return;
     if ((e.code === 'Escape' || e.code === 'KeyP') && S.mode === 'race' && !S.demo && !S.resultsShown) {
       if (!S.paused) setPause(true); else setPause(false);
     }
@@ -1673,6 +1716,10 @@ function startSolo() {
     const opts = { teams: false, bmode: st.goal === 'lives' ? 'lives' : 'points', gspeed: S.gspeed };
     const arena = courseById(st.course).kind === 'arena';
     return startRace(assignTeams(st.goal === 'time' ? [me] : duel ? [...botRoster([me], 1), me] : arena ? [me, ...botRoster([me], 5)] : grid(), false), false, st.course, opts);
+  }
+  if (S.play === 'adv') {
+    S.run = { type: 'adv' }; S.courseId = 'tales';
+    return startRace(assignTeams([me], false), false, 'tales', { teams: false, bmode: 'lives', gspeed: S.gspeed });
   }
   const course = S.play === 'time' && courseById(S.courseId).kind !== 'race' ? 'desert' : S.courseId;
   if (S.play === 'time') {
@@ -1738,25 +1785,33 @@ function pickStage() {
   if (i < 0 || !isOpen(i) || starsOf(S.stageId)) S.stageId = nextStage().id;
   selectCourse(STAGES.find((s) => s.id === S.stageId).course);
 }
+// الحلبة المختارة تناسب نوع اللعب (أرض الحكايات للمغامرات وحدها)
+function fitCourse(play) {
+  const c = courseById(S.courseId), kind = play === 'arena' ? 'arena' : 'race';
+  if (play === 'trip') pickStage(); else if (play === 'adv') selectCourse('tales');
+  else if (c.kind !== kind || c.hidden) selectCourse(COURSES.find((e) => e.kind === kind).id);
+}
 // بطاقات اختيار الحلبة (سباق / معركة)
 function renderCoursePicker(el, readonly) {
   const cur = courseById(S.courseId), solo = el.id === 'solo-courses';
   // في الغرفة: سباق أو معركة. وفي اللعب الفردي أيضاً الكأس وضد الوقت
-  const tab = solo ? S.play : cur.kind, arena = tab === 'arena', trip = tab === 'trip';
-  const T = [['trip', '🗺️ الرحلة'], ['race', '🏁 سباق'], ['cup', '🏆 كأس'], ['time', '⏱️ ضد الوقت'], ['arena', '⚔️ معركة']].filter((t) => solo || t[0] === 'race' || t[0] === 'arena');
+  const tab = solo ? S.play : cur.kind, arena = tab === 'arena', trip = tab === 'trip', adv = tab === 'adv';
+  const T = [['trip', '🗺️ الرحلة'], ['adv', '🧭 مغامرات'], ['race', '🏁 سباق'], ['cup', '🏆 كأس'], ['time', '⏱️ ضد الوقت'], ['arena', '⚔️ معركة']].filter((t) => solo || t[0] === 'race' || t[0] === 'arena');
   let html = readonly ? '' : `<div class="ptabs n${T.length}">${T.map(([k, n]) => `<button class="ptab ${tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>`;
   // خيارات اللعب
   const flagMode = arena && S.bmode === 'flag';
   const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
   let opts = arena ? optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag']])
     : optRow('سرعة السباق', [['gspeed', 'slow', '🐢 هادئة', S.gspeed === 'slow'], ['gspeed', 'normal', '🚗 عادية', S.gspeed === 'normal'], ['gspeed', 'fast', '🚀 سريعة', S.gspeed === 'fast']]);
-  if (solo && tab !== 'time' && !trip) opts += optRow('المنافسون', [['diff', 'easy', '😊 سهل', S.diff === 'easy'], ['diff', 'normal', '🙂 متوسط', S.diff === 'normal'], ['diff', 'hard', '😈 صعب', S.diff === 'hard']]);
+  if (adv) opts = '';
+  if (solo && tab !== 'time' && !trip && !adv) opts += optRow('المنافسون', [['diff', 'easy', '😊 سهل', S.diff === 'easy'], ['diff', 'normal', '🙂 متوسط', S.diff === 'normal'], ['diff', 'hard', '😈 صعب', S.diff === 'hard']]);
   if (tab === 'race' || arena) opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
   if (arena && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
   if (arena && S.bmode === 'lives') opts += `<p class="phint">❤️ لكل متسابق ${AR(LIVES)} أرواح. كل إصابة تُفقده روحاً، وآخر من يبقى يفوز.</p>`;
   if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
   else if (S.teams && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
   if (trip) opts += `<p class="phint">🗺️ مراحل تأخذك من الكثبان إلى مدينة المستقبل، ولكل مرحلة هدف. نجمة واحدة تفتح المرحلة التالية، وكل نجمة جديدة بـ١٥ ديناراً. <b class="starsum">⭐ ${AR(totalStars())}/${AR(MAX_STARS)}</b></p>`;
+  if (adv) opts += `<p class="phint">🧭 عالم مفتوح تتجول فيه بحرية: قابل أبطال الحكايات، وأنجز مهماتهم، واستعد الفوانيس السبعة، ثم واجه الغول! <b class="starsum">🏮 ${AR(lanternCount())}/${AR(LANTERNS)} · 🎁 ${AR(progress.tales.chests.length)}/${AR(CHESTS)}</b></p>`;
   if (tab === 'cup') opts += '<p class="phint">🏆 سباقات متتالية تجمع فيها النقاط: ١٠ للأول ثم ٨ و٦ و٥ و٤ و٣، وفي النهاية حفل تتويج وجائزة كبيرة.</p>';
   if (tab === 'time') opts += '<p class="phint">⏱️ وحدك في الحلبة مع ٣ بُسُط ريح. تسابق شبح أفضل محاولة لك، واكسر أزمنة الميداليات.</p>';
   html += `<div class="popts-box">${opts}</div><div class="pcards">`;
@@ -1766,11 +1821,18 @@ function renderCoursePicker(el, readonly) {
       return `<button class="pcard stage ${st.id === S.stageId ? 'sel' : ''} ${open ? '' : 'locked'} ${st.boss ? 'boss' : ''}" data-stage="${st.id}" style="--a:${c.card[0]};--b:${c.card[1]}" ${open ? '' : 'disabled'}><span class="num">${open ? AR(i + 1) : '🔒'}</span>
       <span class="ptxt"><b>${st.name}</b><small>${c.icon} ${c.name}</small><em>${open ? `${GOALS[st.goal].icon} ${GOALS[st.goal].text(st)}` : 'احصل على نجمة من المرحلة السابقة لتفتحها'}</em></span><span class="stars">${open ? starRow(n) : ''}</span></button>`;
     }).join('');
+  } else if (adv) {
+    if (S.questId && !questOpen(QUESTS.find((q) => q.id === S.questId))) S.questId = '';
+    html += [{ id: '', icon: '🏜️', name: 'تجوّل حر', who: 'أرض الحكايات', goal: 'ادخل العالم وابحث عن المغامرات والكنوز بنفسك' }, ...QUESTS].map((q) => {
+      const open = !q.id || questOpen(q), done = q.id && questDone(q.id);
+      return `<button class="pcard quest ${q.id === S.questId ? 'sel' : ''} ${open ? '' : 'locked'} ${q.boss ? 'boss' : ''}" data-quest="${q.id}" style="--a:${q.boss ? '#8a2be2' : '#e0a040'};--b:#5a2a7a" ${open ? '' : 'disabled'}><span class="pic">${open ? q.icon : '🔒'}</span>
+      <span class="ptxt"><b>${q.name}</b><small>${q.who}</small><em>${open ? q.goal : `تُفتح ومعك ${AR(q.need)} فوانيس`}</em></span>${done ? `<span class="medal">${q.boss ? '👑' : '🏮'}</span>` : ''}</button>`;
+    }).join('');
   } else if (tab === 'cup') {
     html += CUPS.map((c) => `<button class="pcard ${c.id === S.cupId ? 'sel' : ''}" data-cup="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}"><span class="pic">${c.icon}</span>
       <span class="ptxt"><b>${c.name}</b><small>${AR(c.courses.length)} سباقات</small><em>${c.courses.map((i) => courseById(i).name).join(' ← ')}</em></span><span class="medal">${progress.cups[c.id] ? ['🥇', '🥈', '🥉'][progress.cups[c.id] - 1] : ''}</span></button>`).join('');
   } else {
-    html += (readonly ? [cur] : COURSES.filter((c) => c.kind === (arena ? 'arena' : 'race'))).map((c) => {
+    html += (readonly ? [cur] : COURSES.filter((c) => !c.hidden && c.kind === (arena ? 'arena' : 'race'))).map((c) => {
       const rec = tab === 'time' ? progress.records[timeKey(c.id)] : 0;
       return `<button class="pcard ${c.id === S.courseId ? 'sel' : ''}" data-id="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}" ${readonly ? 'disabled' : ''}>
       <span class="pic">${c.icon}</span>
@@ -1788,19 +1850,19 @@ function renderCoursePicker(el, readonly) {
     audio.init(); audio.play('click');
   }));
   el.querySelectorAll('.ptab').forEach((b) => b.addEventListener('click', () => {
-    const k = b.dataset.tab, kind = k === 'arena' ? 'arena' : 'race';
+    const k = b.dataset.tab;
     if (solo) { S.play = k; localStorageSet('rimal-play', k); }
-    if (k === 'trip') pickStage(); else if (courseById(S.courseId).kind !== kind) selectCourse(COURSES.find((c) => c.kind === kind).id);
+    fitCourse(k);
     renderCoursePicker(el, readonly);
     if (solo) showStage();
     audio.init(); audio.play('click');
   }));
   el.querySelectorAll('.pcard').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.stage) { S.stageId = b.dataset.stage; selectCourse(STAGES.find((s) => s.id === S.stageId).course); } else if (b.dataset.cup) { S.cupId = b.dataset.cup; selectCourse(CUPS.find((c) => c.id === S.cupId).courses[0]); } else selectCourse(b.dataset.id);
+    if (b.dataset.quest !== undefined) S.questId = b.dataset.quest; else if (b.dataset.stage) { S.stageId = b.dataset.stage; selectCourse(STAGES.find((s) => s.id === S.stageId).course); } else if (b.dataset.cup) { S.cupId = b.dataset.cup; selectCourse(CUPS.find((c) => c.id === S.cupId).courses[0]); } else selectCourse(b.dataset.id);
     renderCoursePicker(el, readonly);
     audio.init(); audio.play('click');
   }));
-  if (solo) $('select-go').textContent = trip ? 'ابدأ المرحلة! 🗺️' : tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
+  if (solo) $('select-go').textContent = trip ? 'ابدأ المرحلة! 🗺️' : adv ? 'إلى المغامرة! 🧭' : tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
 }
 
 function selectCourse(id) {
@@ -1865,7 +1927,7 @@ function buildSpeedPicker() {
       S.gspeed = b.dataset.s;
       localStorageSet('rimal-gspeed', S.gspeed);
       // في اللعب الفردي يُطبَّق فوراً على السباق الجاري
-      if (S.mode === 'race' && !S.demo && S.solo) { S.cur.gspeed = S.gspeed; KART_TUNE.speed = matchSpeed(); }
+      if (S.mode === 'race' && !S.demo && S.solo) { S.cur.gspeed = S.gspeed; if (!S.adv) KART_TUNE.speed = matchSpeed(); }
       if (net.isHost && S.mode === 'lobby') broadcastLobby();
       buildSpeedPicker();
     };
@@ -1907,8 +1969,10 @@ function setPause(on, by = S.name, remote = false) {
     $('pause-who').textContent = S.solo ? 'اضبط الإعدادات ثم تابع اللعب.' : remote ? `أوقف ${by} اللعبة لجميع اللاعبين.` : 'أوقفتَ اللعبة لجميع اللاعبين.';
     $('pause-settings').appendChild($('settings-block'));
     buildSpeedPicker();
-    $('pause-restart').classList.toggle('hidden', !S.solo || S.run.type === 'cup');
-    if (isTime()) $('gsp-box').classList.add('hidden');
+    const quest = S.adv && S.adv.q && !S.adv.after;
+    $('pause-restart').classList.toggle('hidden', !S.solo || S.run.type === 'cup' || (!!S.adv && !quest));
+    $('pause-restart').textContent = S.adv ? 'أعد المهمة ↻' : 'إعادة من البداية ↻'; $('pause-drop').classList.toggle('hidden', !quest);
+    if (isTime() || S.adv) $('gsp-box').classList.add('hidden');
     $('pause-menu').classList.remove('hidden');
     audio.quiet();
     input.resetTouch();
@@ -1941,6 +2005,7 @@ function leaveToMenu() {
 function setStatus(t) { $('status').textContent = t; }
 
 async function hostRoom() {
+  if (courseById(S.courseId).hidden) fitCourse('race'); // أرض الحكايات للعب الفردي
   readName(); audio.init();
   setStatus('جارٍ إنشاء الغرفة…');
   try {

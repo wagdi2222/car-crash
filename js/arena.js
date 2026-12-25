@@ -3,6 +3,7 @@ import * as THREE from '../lib/three.module.min.js';
 import { rng, canvasTex, star8, textTexture, Builder } from './scenery.js';
 import { kinded, tiered, waterMat } from './gfx.js';
 import { buildEnvironment, holedPlane, padTexture, rampGeometry, rampTexture } from './track.js';
+import { talesLayout } from './tales.js';
 import { nileMats, obelisk, lotus, pylon, guardian, pyramid, cityTower, cityMats, billboard } from './places.js';
 
 const KR = 1.4; // نصف قطر السيارة للتصادم
@@ -68,6 +69,7 @@ export class Arena {
     const fx = Math.sin(k.heading) * sp, fz = Math.cos(k.heading) * sp;
     const d = fx * nx + fz * nz;
     if (d <= 0) return;
+    k.wallV = Math.max(k.wallV || 0, d); // شدة الصدمة
     const tx = fx - d * nx, tz = fz - d * nz;
     const tlen = Math.hypot(tx, tz);
     if (tlen < Math.abs(sp) * 0.35) {
@@ -227,8 +229,9 @@ export class Arena {
     if (this.shape === 'circle') { const [cx, cy] = T(0, 0); g.arc(cx, cy, this.R * s, 0, Math.PI * 2); }
     else { const [x0, y0] = T(this.hw, -this.hd); g.rect(x0, y0, this.hw * 2 * s, this.hd * 2 * s); }
     g.fill(); g.stroke();
+    for (const [x, z, r, c] of this.zones || []) { const [a, b] = T(x, z); g.globalAlpha = 0.5; g.fillStyle = c; g.beginPath(); g.arc(a, b, r * s * 0.7, 0, 7); g.fill(); g.globalAlpha = 1; }
     g.fillStyle = 'rgba(60,35,15,.85)';
-    for (const c of this.circles) { const [x, y] = T(c.x, c.z); g.beginPath(); g.arc(x, y, Math.max(1.5, c.r * s), 0, Math.PI * 2); g.fill(); }
+    for (const c of this.circles) { if (this.course.hidden && c.r < 4) continue; const [x, y] = T(c.x, c.z); g.beginPath(); g.arc(x, y, Math.max(1.5, c.r * s), 0, Math.PI * 2); g.fill(); }
     for (const q of this.rects) { const [x, y] = T(q.x + q.hw, q.z - q.hd); g.fillRect(x, y, q.hw * 2 * s, q.hd * 2 * s); }
     g.strokeStyle = 'rgba(60,35,15,.85)'; g.lineCap = 'round';
     for (const q of this.segs) { const [x1, y1] = T(q.ax, q.az), [x2, y2] = T(q.bx, q.bz); g.lineWidth = Math.max(2, q.r * 2 * s); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); }
@@ -281,6 +284,8 @@ function sandTex(base) {
 // ---------- المخططات ----------
 // كل مخطط يُبنى بنسبة k من حجمه الأساسي، فتتسع المسافات ويزيد عدد العوائق مع المساحة
 const LAYOUTS = {
+  // عالم جولة المغامرات
+  tales(a) { talesLayout(a, { sandTex, stoneTex, wallMesh, L }); },
   // ساحة القلعة: سور خارجي، حلقتا أسوار ببوابات، نافورة، أعمدة وصناديق
   fort(a) {
     const R = a.R, b = a.b, r = b.r, k = R / 150;

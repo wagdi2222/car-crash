@@ -44,6 +44,7 @@
         <button id="btn-join" class="btn big gold">انضم إلى السباق 🏁</button>
       </div>
       <button id="btn-solo" class="mbtn play"><b>العب الآن</b><small>سباق · كأس · ضد الوقت · معركة</small><span>🏁</span></button>
+      <button id="btn-adv" class="mbtn tales"><b>جولة المغامرات</b><small>عالم مفتوح ومهمات وكنوز</small><span>🧭</span></button>
       <button id="btn-host" class="mbtn friends"><b>العب مع أصدقائك</b><small>أرسل رابطاً ويدخلون معك</small><span>🌐</span></button>
       <div class="mrow">
         <button id="btn-garage" class="mtile"><span>🏎️</span>المرآب</button>
@@ -204,6 +205,8 @@
         <p>استمر في الانجراف حتى يتغير لون الشرر: <span class="c1">أزرق</span> ← <span class="c2">برتقالي</span> ← <span class="c3">بنفسجي</span>، ثم أفلت الزر لتنطلق كالبرق! اضغط البنزين قبل كلمة "انطلق" بلحظة لتحصل على انطلاقة توربو.</p>
         <h3>التلال والقفزات والحيل ✨</h3>
         <p>تبطئ السيارة صعوداً وتسرع نزولاً، وتطير فوق القمم والمنحدرات المخططة. وأنت في الهواء اضغط <b>انجراف</b> لتؤدي حيلة، فتنطلق بدفعة عند الهبوط.</p>
+        <h3>جولة المغامرات 🧭</h3>
+        <p>عالم مفتوح تتجول فيه بحرية. اتبع السهم والأعمدة الذهبية، واقترب من صاحب المهمة ليكلّمك. كل مهمة تعيد فانوساً، ومع الفوانيس السبعة تُفتح مغارة الغول. حين يقفز الغول ويحمرّ ما تحته، اضغط <b>انجراف</b> لتقفز فوق موجته. وابحث عن ١٢ كنزاً مخفياً! يُحفظ تقدّمك تلقائياً.</p>
         <h3>السحب الهوائي 💨</h3>
         <p>ابقَ خلف سيارة أخرى قريباً منها ثانية تقريباً، فيشحن الهواء دفعة تتجاوزها بها.</p>
         <h3>الدنانير <i class="coin"></i></h3>
@@ -282,6 +285,13 @@
   <!-- بطاقة الحلبة في اللقطة الافتتاحية -->
   <div id="intro" class="intro"><span></span><div><b></b><small></small></div><em id="intro-skip">اضغط للتخطي</em></div>
 
+  <!-- حوار جولة المغامرات -->
+  <div id="talk" class="talk hidden">
+    <span class="tav"></span>
+    <div class="tbody"><b></b><p></p></div>
+    <div class="tbtns"><button id="talk-go" class="btn gold"></button><button id="talk-no" class="btn ghost"></button></div>
+  </div>
+
   <!-- حفل التتويج -->
   <div id="podium" class="podium hidden">
     <h2 class="title sm" id="pod-title"></h2>
@@ -316,6 +326,7 @@
       <div class="btns">
         <button id="pause-resume" class="btn big gold">متابعة اللعب ▶</button>
         <button id="pause-restart" class="btn">إعادة من البداية ↻</button>
+        <button id="pause-drop" class="btn ghost hidden">اترك المهمة 🧭</button>
       </div>
       <div class="label">الإعدادات</div>
       <div id="pause-settings"></div>

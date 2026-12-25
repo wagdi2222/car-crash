@@ -18,6 +18,8 @@ let TEX = null;
 export class Coins {
   constructor(scene, track) {
     this.scene = scene; this.list = [];
+    this.rest = track.coinSpots ? 240 : 9; // في العالم المفتوح تعود الدنانير بعد مدة أطول
+    for (const [x, z] of track.coinSpots || []) this.list.push({ x, z, y: FXG.at(x, z) + 1.15, t: 0, s: 1 });
     if (track.kind === 'race') {
       // صفوف من خمسة دنانير بين صفوف الصناديق، بمنحنى يدعوك لخط القيادة الأفضل
       const N = track.N, taken = [...track.course.boxes, ...(track.course.jumps || []), 0];
@@ -57,7 +59,7 @@ export class Coins {
   // الدنانير التي تلمسها السيارة
   take(k) {
     if (k.y > 2.6) return null;
-    for (const c of this.list) if (c.t <= 0 && c.s > 0.5 && (c.x - k.pos.x) ** 2 + (c.z - k.pos.z) ** 2 < 5.2) { c.t = 9; return c; }
+    for (const c of this.list) if (c.t <= 0 && c.s > 0.5 && (c.x - k.pos.x) ** 2 + (c.z - k.pos.z) ** 2 < 5.2) { c.t = this.rest; return c; }
     return null;
   }
   reset() { for (const c of this.list) { c.t = 0; c.s = 1; } }

@@ -299,7 +299,7 @@ export class Projectiles {
       if (this.friend && this.friend(p.owner, kart)) continue;
       if (p.owner === kart.id && (p.type === 'dagger' || p.age < (p.type === 'oil' || p.type === 'fake' ? 1.2 : 0.8))) continue;
       if (p.type === 'meteor' && p.pos.y > 3) continue;
-      const r = p.type === 'meteor' ? 4.5 : p.type === 'oil' || p.type === 'jar' || p.type === 'fake' ? 2.6 : 2.2;
+      const r = (p.type === 'meteor' ? 4.5 : p.type === 'oil' || p.type === 'jar' || p.type === 'fake' ? 2.6 : 2.2) + (kart.bulk || 0);
       const dx = p.pos.x - kart.pos.x, dz = p.pos.z - kart.pos.z;
       const dy = p.type === 'missile' ? Math.abs(kart.y + 1 - p.pos.y) : kart.y;
       if (dx * dx + dz * dz < r * r && dy < 3) return p;

@@ -307,6 +307,18 @@ export const COURSES = [
       dunes: null, night: true,
     },
   },
+  {
+    // عالم جولة المغامرات: لا يظهر بين ساحات المعركة
+    id: 'tales', kind: 'arena', hidden: true, layout: 'tales', shape: 'circle', R: 385, name: 'أرض الحكايات', place: 'عالم مفتوح', icon: '🧭',
+    desc: 'قرية وواحة وآثار ووادٍ ومرسى ومغارة، تتجول بينها بحرية.', card: ['#e0a040', '#5a2a7a'],
+    theme: {
+      sky: { top: [0.2, 0.3, 0.68], mid: [0.72, 0.68, 0.82], hor: [1.0, 0.82, 0.58], sun: [-0.5, 0.42, 0.75], sunCol: [1.0, 0.92, 0.72] },
+      fog: [0xf0d0a4, 200, 1200],
+      hemi: [0xfff0dc, 0x9a7a4a, 1.2], sun: [0xffe9c4, 1.95],
+      ground: { base: '#e6bd7b', a: 'rgba(255,240,200,0.2)', b: 'rgba(150,100,40,0.13)', ripple: 'rgba(170,115,50,0.12)' },
+      dunes: 0xdcab66,
+    },
+  },
 ];
 
 export const courseById = (id) => COURSES.find((c) => c.id === id) || COURSES[0];

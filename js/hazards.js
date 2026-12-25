@@ -25,14 +25,14 @@ const REACH = 19, ROLL_T = 11, ROLL_LEN = 62, FALL_T = 4.6;
 const hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 
 // ---------- المجسّمات ----------
-function maker(mat) {
+export function maker(mat) {
   const g = new THREE.Group();
   const put = (geo, color, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0, parent = g) => { const m = new THREE.Mesh(tint(geo, color), mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(rx, ry, rz); m.castShadow = true; parent.add(m); return m; };
   return { g, put };
 }
 const S = (r = 1, a = 14, b = 10) => new THREE.SphereGeometry(r, a, b), C = (a, b, h, n = 8) => new THREE.CylinderGeometry(a, b, h, n), B = (x, y, z) => new THREE.BoxGeometry(x, y, z), K = (r, h, n = 8) => new THREE.ConeGeometry(r, h, n);
 // حيوان بأربع أرجل: زوجان قطريان يتحركان بالتبادل
-function legs(put, g, color, hoof, w, l, h, r) {
+export function legs(put, g, color, hoof, w, l, h, r) {
   const L = [new THREE.Group(), new THREE.Group()];
   [[w, l, 0], [-w, l, 1], [w, -l, 1], [-w, -l, 0]].forEach(([x, z, q]) => { const p = new THREE.Group(); p.position.set(x, h, z); L[q].add(p); put(C(r * 1.2, r * 0.75, h), color, 0, -h / 2, 0, 1, 1, 1, 0, 0, 0, p); put(S(r * 1.15, 8, 6), hoof, 0, -h + r * 0.7, r * 0.3, 1, 0.7, 1.3, 0, 0, 0, p); });
   g.add(L[0], L[1]);
