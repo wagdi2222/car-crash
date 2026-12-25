@@ -2,7 +2,8 @@
 import * as THREE from '../lib/three.module.min.js';
 import { mergeStatic } from './scenery.js';
 import { glowTexture } from './gfx.js';
-import { BODIES, OWN_BODY, buildBody, buildDriver } from './looks.js';
+import { buildDriver } from './looks.js';
+import { BODIES, OWN_BODY, carModel, wheelModel } from './cars.js';
 
 // st = [السرعة، التسارع، التحكم] من ١ إلى ٥
 export const CHARS = [
@@ -24,7 +25,7 @@ const ACC = 26, BRAKE = 55, REV = -14;
 export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32, CARPET: 64, STORM: 128, FIN: 256, AIR: 512, OUT: 1024, CLOAK: 2048, AMULET: 4096, INV: 8192, TRICK: 16384 };
 
 // هل الظلال الحقيقية مفعّلة؟ (تُضبط من إعداد الجودة)
-export const KART_GFX = { realShadows: false, night: false, ground: () => 0 };
+export const KART_GFX = { coat: false, realShadows: false, night: false, ground: () => 0 };
 // ألوان الطلاء ولهب العوادم (تُفتح بالدنانير من المرآب). الأول = لون المتسابق الأصلي
 export const PAINTS = [
   { name: 'الأصلي', price: 0 }, { name: 'لؤلؤي', c: 0xf4f1ea, m: 0.35, price: 60 }, { name: 'ليموني', c: 0xc6f135, price: 60 }, { name: 'مرجاني', c: 0xff6f59, price: 90 },
@@ -53,36 +54,7 @@ function checkerTex(a, b) {
   return t;
 }
 
-// جسم الكارت: مقطع جانبي منحني يُمدّ بالعرض
-function bodyGeometry() {
-  const sh = new THREE.Shape();
-  sh.moveTo(-1.9, 0.3);
-  sh.lineTo(-1.9, 0.95);
-  sh.quadraticCurveTo(-1.6, 1.18, -1.1, 1.08);
-  sh.lineTo(-0.85, 0.82);
-  sh.lineTo(0.45, 0.82);
-  sh.quadraticCurveTo(1.0, 1.12, 1.6, 0.98);
-  sh.lineTo(2.85, 0.62);
-  sh.quadraticCurveTo(3.15, 0.48, 2.85, 0.33);
-  sh.lineTo(-1.9, 0.3);
-  const geo = new THREE.ExtrudeGeometry(sh, { depth: 1.6, bevelEnabled: true, bevelThickness: 0.18, bevelSize: 0.16, bevelSegments: 3, curveSegments: 10 });
-  geo.translate(0, 0, -0.8);
-  geo.rotateY(-Math.PI / 2);
-  return geo;
-}
-let BODY_GEO = null, TIRE_GEO = null, SHADOW_TEX = null;
-// إطار عريض بمداس محزّز
-function tireGeometry() {
-  const p = [[0.33, -0.2], [0.42, -0.25], [0.54, -0.24], [0.6, -0.17], [0.615, -0.06], [0.58, -0.05], [0.58, 0.05], [0.615, 0.06], [0.6, 0.17], [0.54, 0.24], [0.42, 0.25], [0.33, 0.2]];
-  const g = new THREE.LatheGeometry(p.map((q) => new THREE.Vector2(q[0], q[1])), 28);
-  const a = g.attributes.position;
-  for (let i = 0; i < a.count; i++) { // نتوءات المداس
-    const x = a.getX(i), z = a.getZ(i), r = Math.hypot(x, z);
-    if (r > 0.59) { const k = Math.floor(i / p.length) % 2 ? 0.955 : 1.02; a.setX(i, x * k); a.setZ(i, z * k); }
-  }
-  g.computeVertexNormals(); g.rotateZ(Math.PI / 2);
-  return g;
-}
+let SHADOW_TEX = null;
 // ظل ناعم تحت السيارة
 function shadowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -92,126 +64,44 @@ function shadowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'formula') {
+// السيارة: هيكل جاهز مشترك من cars.js + مواد خاصة باللاعب + السائق داخل المقصورة
+// open = سقف مكشوف (شخصيات المغامرات ومنصّة التتويج حتى تظهر الوجوه)
+const HEAD_FIT = { helm: 0.5, turban: 0.52, fez: 0.53, genie: 0.52, tiara: 0.56 };
+function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false) {
   const g = new THREE.Group();
   const body = new THREE.Group();
   g.add(body);
-  const paint = STD(pt.c === undefined ? ch.color : pt.c, { roughness: pt.r === undefined ? 0.2 : pt.r, metalness: pt.m === undefined ? 0.3 : pt.m, envMapIntensity: 1.25 });
-  const carbon = STD(0x15161a, { roughness: 0.42, metalness: 0.35 });
-  const rubber = STD(0x131313, { roughness: 0.92 });
+  const car = carModel(kind, open), own = pt.c === undefined, steel = kind === 'steel' && own;
+  const pc = new THREE.Color(own ? ch.color : pt.c); if (steel) pc.lerp(new THREE.Color(0xa9b0b8), 0.72);
+  const po = { roughness: pt.r === undefined ? (steel ? 0.34 : 0.2) : pt.r, metalness: pt.m === undefined ? (steel ? 0.85 : 0.35) : pt.m, envMapIntensity: 1.3 };
+  // طلاء بطبقة لامعة فوقه في الجودة العالية
+  const paint = KART_GFX.coat && pt.r === undefined && !steel ? new THREE.MeshPhysicalMaterial({ color: pc, ...po, roughness: Math.max(po.roughness, 0.3), clearcoat: 1, clearcoatRoughness: 0.12 }) : STD(pc, po);
   const glow = new THREE.MeshBasicMaterial({ color: 0x1a0d08 });
-  const trim = STD(new THREE.Color(ch.trim).multiplyScalar(0.82), { roughness: 0.46, metalness: 0.65 });
-  const dark = STD(0x1b1b1b, { roughness: 0.85 });
-  const chrome = STD(0xb9bcc2, { roughness: 0.24, metalness: 1 });
+  const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xeaf4ff).multiplyScalar(2.2) });
+  const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1a14).multiplyScalar(0.9) });
+  const chrome = STD(0xc4c8ce, { roughness: 0.2, metalness: 1 });
+  const glass = STD(0x0c1218, { roughness: 0.16, metalness: 0.1, transparent: true, opacity: 0.66, envMapIntensity: 1.9, depthWrite: false }); glass.userData.op = 0.66;
+  const tint = glass.clone(); tint.opacity = tint.userData.op = 0.94; tint.side = THREE.DoubleSide;
   // مادة بألوان مخزّنة في الشكل نفسه: وجه المتسابق وملابسه كلها في رسمة واحدة
   const vc = STD(0xffffff, { vertexColors: true, roughness: 0.72 }), vcSide = STD(0xffffff, { vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   const cloth = ch.wear === 'shemagh' ? STD(0xffffff, { map: checkerTex('#ffffff', '#c1121f'), roughness: 0.9 }) : null;
   const clothSide = cloth && cloth.clone(); if (clothSide) clothSide.side = THREE.DoubleSide;
   const add = (geo, mat, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  const M = { paint, glow, head, tail, chrome, glass, tint, vc, dark: STD(0x111216, { roughness: 0.28, metalness: 0.3 }), well: STD(0x050506, { roughness: 1, side: THREE.DoubleSide }),
+    trim: STD(kind === 'lamp' ? 0xe2a92e : new THREE.Color(ch.trim).multiplyScalar(0.85), { roughness: 0.3, metalness: 0.75 }), screen: new THREE.MeshBasicMaterial({ color: 0x2f7fb0 }) };
+  for (const k in car.geos) { const m = add(car.geos[k], M[k], 0, 0, 0); m.userData.keep = true; m.castShadow = k === 'paint' || k === 'dark'; if (k === 'glass' || k === 'tint') m.renderOrder = k === 'glass' ? 2 : 1; }
 
-  const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c0).multiplyScalar(2.2) });
-  const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1a14).multiplyScalar(0.9) });
-  if (kind !== 'formula') {
-    const gold = kind === 'lamp' ? STD(0xf0b030, { roughness: 0.24, metalness: 0.9, envMapIntensity: 1.3 }) : null;
-    buildBody[kind](add, { paint, trim, carbon, chrome, vc, head, tail, gold, fire: gold && new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff8a1c).multiplyScalar(2.4) }) }, ch);
-  } else {
-  BODY_GEO = BODY_GEO || bodyGeometry();
-  add(BODY_GEO, paint, 0, 0, 0);
-  // جوانب انسيابية
-  for (const s of [-1, 1]) {
-    const pod = add(new THREE.CapsuleGeometry(0.3, 1.7, 4, 10), paint, s * 1.12, 0.52, 0.1);
-    pod.rotation.x = Math.PI / 2;
-    add(new THREE.BoxGeometry(0.08, 0.12, 1.9), trim, s * 1.43, 0.55, 0.1);
-  }
-  // الجناح الأمامي
-  add(new THREE.BoxGeometry(2.7, 0.08, 0.6), carbon, 0, 0.3, 3.0);
-  add(new THREE.BoxGeometry(2.5, 0.06, 0.28), trim, 0, 0.44, 2.86).rotation.x = -0.25;
-  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.07, 0.4, 0.75), paint, s * 1.36, 0.44, 2.95);
-  // خطوط السباق على الغطاء
-  for (const s of [-1, 1]) {
-    const st = add(new THREE.BoxGeometry(0.2, 0.03, 1.35), trim, s * 0.32, 0.985, 2.22); st.rotation.x = 0.285;
-  }
-  // أرضية وجوانب من ألياف الكربون
-  add(new THREE.BoxGeometry(2.15, 0.1, 4.3), carbon, 0, 0.24, 0.35);
-  for (const s of [-1, 1]) {
-    const inlet = add(new THREE.BoxGeometry(0.34, 0.3, 0.16), carbon, s * 1.12, 0.56, 1.2); inlet.rotation.x = 0.2;
-  }
-  // الجناح الخلفي: شفرتان وحوامل
-  const wing = add(new THREE.BoxGeometry(2.5, 0.08, 0.62), trim, 0, 1.9, -1.8); wing.rotation.x = -0.16;
-  const wing2 = add(new THREE.BoxGeometry(2.5, 0.07, 0.34), paint, 0, 2.06, -2.08); wing2.rotation.x = -0.5;
-  for (const s of [-1, 1]) {
-    add(new THREE.BoxGeometry(0.07, 0.62, 0.95), paint, s * 1.27, 1.86, -1.88);
-    const sup = add(new THREE.BoxGeometry(0.08, 0.95, 0.24), carbon, s * 0.55, 1.42, -1.72); sup.rotation.x = 0.14;
-  }
-  // المحرك الظاهر: كتلة وأغطية وأنابيب سحب
-  add(new THREE.BoxGeometry(0.85, 0.42, 0.75), carbon, 0, 1.14, -1.5);
-  for (const s of [-1, 1]) {
-    const v = add(new THREE.BoxGeometry(0.28, 0.2, 0.7), chrome, s * 0.3, 1.38, -1.5); v.rotation.z = -s * 0.5;
-    for (let k = 0; k < 3; k++) add(new THREE.CylinderGeometry(0.06, 0.09, 0.2, 8), chrome, s * 0.13, 1.5, -1.28 - k * 0.22);
-  }
-  // الخلفية: لوحة داكنة وشبك تهوية وناشر هواء
-  add(new THREE.BoxGeometry(1.62, 0.46, 0.08), carbon, 0, 0.72, -2.06);
-  for (let k = 0; k < 3; k++) add(new THREE.BoxGeometry(0.62, 0.035, 0.05), chrome, 0, 0.64 + k * 0.09, -2.12);
-  const diff = add(new THREE.BoxGeometry(1.7, 0.06, 0.6), carbon, 0, 0.3, -2.1); diff.rotation.x = 0.35;
-  for (const x of [-0.75, -0.38, 0, 0.38, 0.75]) add(new THREE.BoxGeometry(0.04, 0.24, 0.5), carbon, x, 0.32, -2.12);
-  }
-  // عوادم مزدوجة مجوّفة
-  for (const s of [-1, 1]) {
-    const ex = add(new THREE.CylinderGeometry(0.17, 0.14, 0.7, 14, 1, true), chrome, s * 0.4, 0.5, -2.2); ex.rotation.x = Math.PI / 2 + 0.12;
-    const ring = add(new THREE.TorusGeometry(0.165, 0.028, 6, 16), chrome, s * 0.4, 0.542, -2.545); ring.rotation.x = 0.12;
-    const inn = add(new THREE.CircleGeometry(0.15, 14), glow, s * 0.4, 0.53, -2.46); inn.rotation.y = Math.PI;
-  }
-  // أضواء أمامية وخلفية (تتوهج مع تأثير الإضاءة)
-  if (kind === 'formula') {
-  for (const s of [-1, 1]) {
-    const hs = add(new THREE.SphereGeometry(0.16, 12, 8), chrome, s * 0.55, 0.64, 2.86); hs.scale.z = 0.7;
-    add(new THREE.SphereGeometry(0.115, 10, 8), head, s * 0.55, 0.64, 2.94);
-    add(new THREE.BoxGeometry(0.42, 0.1, 0.05), tail, s * 0.56, 0.86, -2.11);
-    add(new THREE.BoxGeometry(0.1, 0.2, 0.05), tail, s * 0.72, 0.78, -2.11);
-  }
-  // قوس حماية ومرآتان وأذرع تعليق
-  const hoop = add(new THREE.TorusGeometry(0.5, 0.055, 8, 18, Math.PI), chrome, 0, 1.55, -1.06); hoop.scale.y = 1.5;
-  for (const s of [-1, 1]) {
-    add(new THREE.BoxGeometry(0.26, 0.16, 0.1), paint, s * 0.98, 1.2, 0.62);
-    add(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 5), carbon, s * 0.85, 1.06, 0.6);
-    for (const [z, y] of [[2.12, 0.42], [1.85, 0.42], [1.98, 0.68], [-1.1, 0.5], [-1.42, 0.5]]) {
-      const arm = add(new THREE.CylinderGeometry(0.04, 0.04, 0.62, 5), chrome, s * 0.95, y, z); arm.rotation.z = Math.PI / 2;
-    }
-  }
-  // نجمة على المقدمة
-  const star = add(new THREE.OctahedronGeometry(0.32, 0), trim, 0, 1.07, 1.45);
-  star.scale.set(1, 0.35, 1);
-  }
-  // المقعد
-  add(new THREE.BoxGeometry(1.1, 0.9, 0.25), dark, 0, 1.2, -0.95);
+  // السائق في مقعده الأيسر، بحجم يناسب المقصورة
+  const seat = new THREE.Group(), k = open ? 0.8 : (HEAD_FIT[ch.wear] || 0.58) * car.fit; seat.scale.setScalar(k); seat.position.set(car.seat[0], car.seat[1] - 0.95 * k, car.seat[2] + 0.36 * k); body.add(seat);
+  const face = buildDriver(ch, charI, seat, add, { vc, vcSide, cloth, clothSide }), { headG, armsG } = face;
 
-  // السائق
-  const face = buildDriver(ch, charI, body, add, { vc, vcSide, cloth, clothSide }), { headG, armsG } = face;
-  // المقود
-  const sw = add(new THREE.TorusGeometry(0.27, 0.05, 6, 14), dark, 0, 1.38, 0.38);
-  sw.rotation.x = -0.6;
-
-  // العجلات
-  const wheels = [];
-  TIRE_GEO = TIRE_GEO || tireGeometry();
-  const hub = new THREE.CylinderGeometry(0.1, 0.12, 0.5, 10), lip = new THREE.TorusGeometry(0.335, 0.032, 4, 16), disc = new THREE.CylinderGeometry(0.24, 0.24, 0.05, 18), spoke = new THREE.BoxGeometry(0.05, 0.3, 0.085);
-  for (const [x, z, s] of [[-1.3, 2.0, 0.85], [1.3, 2.0, 0.85], [-1.38, -1.25, 1.05], [1.38, -1.25, 1.05]]) {
-    const w = new THREE.Group();
-    const spin = new THREE.Group();
-    // إطار وجنط بخمسة أضلاع وقرص مكابح ظاهر من الجهتين
-    const put = (geo, mat) => { const m = new THREE.Mesh(geo, mat); spin.add(m); return m; };
-    put(TIRE_GEO, rubber);
-    put(hub, chrome).rotation.z = Math.PI / 2;
-    put(disc, carbon).rotation.z = Math.PI / 2;
-    for (const o of [-0.2, 0.2]) {
-      const l = put(lip, chrome); l.rotation.y = Math.PI / 2; l.position.x = o;
-      for (let k = 0; k < 5; k++) { const q = put(spoke, trim), a = k / 5 * Math.PI * 2; q.position.set(o * 0.95, Math.cos(a) * 0.2, Math.sin(a) * 0.2); q.rotation.x = a; }
-    }
-    w.add(spin);
-    w.position.set(x, 0.6 * s, z);
-    w.scale.setScalar(s);
-    g.add(w);
-    wheels.push(w);
+  // العجلات: إطار وجنط، مشتركة بين السيارات من الطراز نفسه
+  const wheels = [], W = wheelModel(car.style), rubber = STD(0x141416, { roughness: 0.9 }), rim = STD(0xffffff, { vertexColors: true, roughness: 0.3, metalness: 0.75 });
+  for (const q of car.wheels) {
+    const w = new THREE.Group(), spin = new THREE.Group();
+    for (const [geo, mat] of [[W.tire, rubber], [W.rim, rim]]) { const m = new THREE.Mesh(geo, mat); m.userData.keep = true; if (q.x < 0) m.rotation.y = Math.PI; spin.add(m); }
+    w.add(spin); w.position.set(q.x, q.r, q.z); w.scale.set(0.5, q.r, q.r); w.children[0].children[0].castShadow = true;
+    g.add(w); wheels.push(w);
   }
 
   // بساط الريح (يظهر عند استخدامه)
@@ -224,7 +114,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'formula') {
     for (let y = 24; y < 120; y += 30) { x.beginPath(); x.moveTo(32, y - 12); x.lineTo(46, y); x.lineTo(32, y + 12); x.lineTo(18, y); x.fill(); }
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   })();
-  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 4.6, 1, 6), new THREE.MeshLambertMaterial({ map: carpetTex, side: THREE.DoubleSide }));
+  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 7, 1, 8), new THREE.MeshLambertMaterial({ map: carpetTex, side: THREE.DoubleSide }));
   carpet.rotation.x = -Math.PI / 2;
   carpet.position.y = 0.15;
   carpet.visible = false;
@@ -241,7 +131,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'formula') {
         float line = smoothstep( 0.44, 0.5, max( g.x, g.y ) ), band = pow( 0.5 + 0.5 * sin( vP.y * 3.0 - t * 5.0 ), 6.0 );
         gl_FragColor = vec4( c * ( pow( f, 3.0 ) * 1.1 + line * ( 0.06 + band * 0.22 ) ), 1.0 ); }`,
   }));
-  shield.position.y = 1.1;
+  shield.position.y = 1.0; shield.scale.set(0.95, 0.85, 1.3);
   shield.visible = false;
   g.add(shield);
 
@@ -268,20 +158,20 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'formula') {
   amulet.visible = false;
   g.add(amulet);
 
-  g.traverse((o) => { if (o.isMesh && o.material && o.material !== chrome && (o.material.isMeshStandardMaterial || o.material.isMeshLambertMaterial)) { o.castShadow = true; } });
+  // داخل السيارة المغلقة لا يظهر ظل السائق أصلاً
+  if (open) seat.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   // دمج القطع ذات المادة نفسها: سيارة مفصّلة بعدد قليل من عمليات الرسم
-  mergeStatic(body);
+  seat.remove(headG, armsG); mergeStatic(seat);
   // الأجزاء المتحركة تُدمج كل واحد وحده
   for (const q of [face.iris, face.lids, face.drape, face.mOpen]) { headG.remove(q); mergeStatic(q); }
   face.mShut.userData.keep = true;
   mergeStatic(headG); for (const q of armsG.children) mergeStatic(q);
   headG.add(face.iris, face.lids, face.drape, face.mOpen);
-  body.add(headG, armsG);
-  for (const w of wheels) mergeStatic(w.children[0]);
+  seat.add(headG, armsG);
 
   // ظل تلامس ناعم تحت السيارة
   SHADOW_TEX = SHADOW_TEX || shadowTexture();
-  const sh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 6.6), new THREE.MeshBasicMaterial({ map: SHADOW_TEX, transparent: true, opacity: 0.5, depthWrite: false }));
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7.6), new THREE.MeshBasicMaterial({ map: SHADOW_TEX, transparent: true, opacity: 0.5, depthWrite: false }));
   sh.rotation.x = -Math.PI / 2;
   sh.rotation.order = 'YXZ';
   // ضوء المصابيح على الطريق ليلاً
@@ -293,7 +183,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'formula') {
   const mats = new Set();
   body.traverse((o) => { if (o.isMesh) mats.add(o.material); });
   g.children.forEach((c) => { if (wheels.includes(c)) c.traverse((o) => { if (o.isMesh) mats.add(o.material); }); });
-  return { g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, mats: [...mats] };
+  return { g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, rear: car.rear, seat, open, mats: [...mats] };
 }
 
 function nameSprite(text, color) {
@@ -306,13 +196,13 @@ function nameSprite(text, color) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
   s.scale.set(5, 1.25, 1);
-  s.position.y = 3.6;
+  s.position.y = 3.1;
   s.renderOrder = 10;
   return s;
 }
 
 export class Kart {
-  constructor(scene, { id, name, char, owned, bot, skin }) {
+  constructor(scene, { id, name, char, owned, bot, skin, open }) {
     this.id = id; this.name = name; this.char = char % CHARS.length;
     this.owned = owned; this.bot = bot;
     const ch = CHARS[this.char];
@@ -321,9 +211,9 @@ export class Kart {
     this.color = pt.c === undefined ? ch.color : pt.c;
     const own = OWN_BODY[this.char] || 0, bi = skin && skin[2] | 0;
     this.blink = 1 + Math.random() * 4; this.joy = 0;
-    const m = buildModel(ch, pt, this.char, (BODIES[bi - 1] || BODIES[own]).id);
+    const m = buildModel(ch, pt, this.char, (BODIES[bi - 1] || BODIES[own]).id, open);
     this.mesh = m.g; this.mesh.rotation.order = 'YXZ'; this.headG = m.headG; this.armsG = m.armsG; this.face = m.face;
-    Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, glowMat: m.glow, paint: m.paint, mats: m.mats });
+    Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, glowMat: m.glow, paint: m.paint, mats: m.mats, rear: m.rear, seat: m.seat, openTop: !!m.open });
     this.st = ch.st;
     scene.add(this.mesh); scene.add(this.shadow);
     if (!owned || bot) { this.label = nameSprite(name, 0xffffff); this.mesh.add(this.label); }
@@ -600,7 +490,7 @@ export class Kart {
       }
       if (this.offroad && Math.abs(this.speed) > 10 && grounded && Math.random() < 0.6) fx.dust(back.clone().setY(0.4));
       this.trackFx(fx, f, this.y < 0.2);
-      if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, -2.5).addScaledVector(this.right, s * 0.4).setY(this.y + 0.55), f, this.flameC);
+      if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, this.rear - 0.1).addScaledVector(this.right, s * 0.45).setY(this.y + 0.55), f, this.flameC);
       if (this.carpetT > 0 && Math.random() < 0.5) fx.sparkle(this.pos.clone().setY(0.4));
       if (this.genieT > 0) fx.sparkle(this.pos.clone().setY(1 + Math.random() * 2));
     }
@@ -614,7 +504,7 @@ export class Kart {
     if (hard && fx.skid) {
       const rt = this.right;
       for (const s of [-1, 1]) {
-        const x = this.pos.x - f.x * 1.25 + rt.x * 1.38 * s, z = this.pos.z - f.z * 1.25 + rt.z * 1.38 * s;
+        const x = this.pos.x - f.x * 1.75 + rt.x * 1.15 * s, z = this.pos.z - f.z * 1.75 + rt.z * 1.15 * s;
         fx.skid(this.id + (s > 0 ? 'r' : 'l'), x, z, rt.x, rt.z, this.offroad);
         if (!this.offroad && Math.random() < 0.45) fx.smoke(x, 0.35, z, f);
       }
@@ -652,7 +542,7 @@ export class Kart {
       const back = this.pos.clone().addScaledVector(f, -1.6);
       if (this.drifting) for (const s of [-1, 1]) fx.spark(back.clone().addScaledVector(this.right, s * 1.2).setY(0.3), 0xffffff);
       this.trackFx(fx, f, this.y < 0.2);
-      if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, -2.5).addScaledVector(this.right, s * 0.4).setY(this.y + 0.55), f, this.flameC);
+      if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, this.rear - 0.1).addScaledVector(this.right, s * 0.45).setY(this.y + 0.55), f, this.flameC);
       if (this.genieT > 0) fx.sparkle(this.pos.clone().setY(1 + Math.random() * 2));
     }
     this.syncMesh(dt, this.drifting ? this.driftDir : 0);
@@ -694,7 +584,8 @@ export class Kart {
     this.armsG.rotation.z = joy ? 0 : steer * 0.22;
     for (const q of this.armsG.children) {
       const e = Math.min(1, dt * 9 || 1), w = Math.sin(performance.now() / 90 + q.userData.side) * 0.16;
-      q.rotation.x += ((joy ? -1.85 : 0) - q.rotation.x) * e; q.rotation.z += ((joy ? -q.userData.side * (0.75 + w) : 0) - q.rotation.z) * e;
+      const up = joy ? this.openTop ? 1 : 0.42 : 0; // تحت السقف يرفع يديه قليلاً فقط
+      q.rotation.x += (-1.85 * up - q.rotation.x) * e; q.rotation.z += (-q.userData.side * (0.75 + w) * up * (this.openTop ? 1 : 0.3) - q.rotation.z) * e;
     }
     this.updateFace(dt, steer, joy);
     this.wheelRot += this.speed * dt / 0.55;
@@ -727,7 +618,7 @@ export class Kart {
     const vis = this.ghost ? 0.4 : this.cloakT > 0 ? (this.owned && !this.bot ? 0.35 : 0.12) : 1;
     if (vis !== this.cloakVis) {
       this.cloakVis = vis;
-      for (const m of this.mats) { m.transparent = vis < 1; m.opacity = vis; m.depthWrite = vis === 1; m.needsUpdate = true; }
+      for (const m of this.mats) { const op = m.userData.op || 1; m.transparent = vis < 1 || op < 1; m.opacity = vis * op; m.depthWrite = vis === 1 && op === 1; m.needsUpdate = true; }
       if (this.label) this.label.visible = vis === 1;
     }
     this.shadow.visible = this.mesh.visible && vis === 1;
@@ -760,7 +651,7 @@ export class Kart {
     // تحرير ذاكرة السيارة (الأنسجة المشتركة بين السيارات تبقى)
     this.mesh.traverse((o) => {
       // الإطار مشترك بين كل السيارات: لو حُذف وأُعيد رسمه في الإطار الزمني نفسه لاختفى حتى نهاية السباق
-      if (o.geometry && !o.isSprite && o.geometry !== TIRE_GEO && o.geometry !== BODY_GEO) o.geometry.dispose();
+      if (o.geometry && !o.isSprite && !o.geometry.userData.shared) o.geometry.dispose();
       const m = o.material;
       if (!m || Array.isArray(m)) return;
       if (m.map && m.map !== glowTexture()) m.map.dispose();

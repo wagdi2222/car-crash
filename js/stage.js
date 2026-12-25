@@ -50,7 +50,7 @@ export class Stage {
       const num = new THREE.MeshStandardMaterial({ map: textTexture(['١', '٢', '٣'][n], { w: 512, h: 256, bg: '#4a1f56', size: 210 }), roughness: 0.6 });
       const b = new THREE.Mesh(new THREE.BoxGeometry(5.2, y, 7), [side, side, side, side, num, side]); b.position.set(x, y / 2, 0); b.castShadow = b.receiveShadow = true; g.add(b);
       const q = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.22, 7.3), rim); q.position.set(x, y + 0.02, 0); q.receiveShadow = true; g.add(q);
-      const k = new Kart(this.scene, { id: 'pod' + n, name: e.name, char: e.char, owned: true, bot: true, skin: e.skin });
+      const k = new Kart(this.scene, { id: 'pod' + n, name: e.name, char: e.char, owned: true, bot: true, open: true, skin: e.skin });
       // يمين المشهد هو المحور x السالب للمجموعة
       k.pos.set(p.x + Math.cos(this.base) * x, 0, p.z - Math.sin(this.base) * x); k.heading = this.base; k.y = y + 0.12;
       if (k.label) { k.label.position.y = 3.5; k.label.scale.set(5, 1.25, 1); }
@@ -71,7 +71,7 @@ export class Stage {
     const c = this.camera, portrait = c.aspect < 0.9, p = this.p, f = this.fwd, r = this.right, gy = this.track.ground(p.x, p.z), t = this.t;
     if (this.mode === 'garage') {
       const k = this.karts[0];
-      k.heading = this.base - 0.5 + Math.sin(t * 0.45) * 0.55; k.syncMesh(dt, Math.sin(t * 0.8) * 0.8);
+      k.heading = this.base - 0.55 + t * 0.32; k.syncMesh(dt, Math.sin(t * 0.8) * 0.8);
       const e = ease(Math.min(1, t / 1.6)), d = (portrait ? 14.5 : 8.4) + (1 - e) * 5, h = 2.7 + (1 - e) * 3;
       c.position.set(p.x + f.x * d + r.x * 1.2, gy + h, p.z + f.z * d + r.z * 1.2);
       this.look.set(p.x, gy + 1.15, p.z);

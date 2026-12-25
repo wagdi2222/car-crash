@@ -22,7 +22,7 @@ import { Stage } from './stage.js';
 import { STAGES, GOALS, MAX_STARS, starsOf, totalStars, isOpen, nextStage, starRow, reach, stageResult } from './journey.js';
 import { Hazards } from './hazards.js';
 import { Adventure, QUESTS, LANTERNS, CHESTS, questDone, questOpen, lanternCount } from './adventure.js';
-import { OWN_BODY } from './looks.js';
+import { OWN_BODY } from './cars.js';
 import { progress, RIDES, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
 
 const LAPS = 3;
@@ -152,7 +152,7 @@ function applyQuality() {
     renderer.shadowMap.enabled = shadows;
     scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; }); });
   }
-  KART_GFX.realShadows = shadows;
+  KART_GFX.realShadows = shadows; KART_GFX.coat = q === 'high';
   const low = S.quality === 'low';
   const changed = GFX.tier !== S.quality;
   applyTier(scene, S.quality in QUALITY ? S.quality : 'medium');
@@ -582,10 +582,13 @@ function updateRace(dt) {
     for (let j = i + 1; j < arr.length; j++) {
       const a = arr[i], b = arr[j];
       if (a.out || b.out) continue;
-      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 > 5.76 || d2 < 1e-4) continue;
-      const d = Math.sqrt(d2), push = 2.4 - d, nx = dx / d, nz = dz / d;
+      let dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d2 = dx * dx + dz * dz;
+      if (d2 > 34 || d2 < 1e-4) continue;
+      // كل سيارة ثلاث دوائر على طولها: لا تتداخل مقدمة سيارة مع مؤخرة أخرى
+      { const X = dx, Z = dz, ax = Math.sin(a.heading), az = Math.cos(a.heading), bx = Math.sin(b.heading), bz = Math.cos(b.heading);
+        for (let p = -1.6; p < 2; p += 1.6) for (let q = -1.6; q < 2; q += 1.6) { const x = X + bx * q - ax * p, z = Z + bz * q - az * p, e = x * x + z * z; if (e < d2 && e > 1e-4) { d2 = e; dx = x; dz = z; } } }
+      if (d2 > 6.5) continue;
+      const d = Math.sqrt(d2), push = 2.55 - d, nx = dx / d, nz = dz / d;
       const wa = a.owned ? (b.owned ? 0.5 : 1) : 0, wb = b.owned ? (a.owned ? 0.5 : 1) : 0;
       a.pos.x -= nx * push * wa; a.pos.z -= nz * push * wa;
       b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;
@@ -650,6 +653,7 @@ function updateRace(dt) {
   // والسيارات الملاصقة للكاميرا تُخفى حتى لا تحجب الرؤية
   for (const k of S.karts.values()) {
     const d = Math.hypot(k.pos.x - camera.position.x, k.pos.z - camera.position.z);
+    if (!k.openTop) k.seat.visible = d < 34; // السائق خلف الزجاج المظلل لا يُرى من بعيد
     if (k.label) k.label.visible = d > 16;
     if (k.marker) k.marker.visible = k.cloakT <= 0; // عباءة الإخفاء تخفي العلامة أيضاً
     // سيارة بين الكاميرا وسيارتك تُخفى حتى لا تحجب الرؤية

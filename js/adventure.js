@@ -6,6 +6,7 @@ import { maker, legs } from './hazards.js';
 import { mergeStatic } from './scenery.js';
 import { NPC_AT } from './tales.js';
 import { progress, save, earn, RIDES } from './progress.js';
+import { LAMP_RIDE } from './cars.js';
 
 const AR = (n) => String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
 const clock = (t) => { const s = Math.max(0, Math.ceil(t)); return AR(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`); };
@@ -118,7 +119,7 @@ export class Adventure {
   setupPeople() {
     this.people = QUESTS.map((q) => {
       const [x, z] = NPC_AT[q.id], h = Math.atan2(-x, -z);
-      const k = new Kart(this.G.scene, { id: 'npc-' + q.id, name: q.who, char: q.char, owned: true, bot: true, skin: q.boss ? [6, 3, 1] : [0, 0, 0] }); if (q.boss) this.ghoul(k);
+      const k = new Kart(this.G.scene, { id: 'npc-' + q.id, name: q.who, char: q.char, owned: true, bot: true, open: true, skin: q.boss ? [6, 3, 1] : [0, 0, 0] }); if (q.boss) this.ghoul(k);
       k.pos.set(x, 0, z); k.heading = h; if (q.boss) k.mesh.scale.setScalar(1.8); k.syncMesh(0);
       const ring = this.mesh(new THREE.RingGeometry(6.6, 7.4, 48), this.M.ring, x, 0.12, z), beam = this.mesh(new THREE.CylinderGeometry(3.4, 3.4, 60, 24, 1, true), this.M.beam, x, 30, z); ring.rotation.x = -Math.PI / 2;
       this.track.circles.push(k.solid = { x, z, r: q.boss ? 3.4 : 2.1, npc: true });
@@ -261,7 +262,7 @@ export class Adventure {
     const d = this.q.d, first = !questDone(d.id), i = QUESTS.indexOf(d); this.G.audio.play('win'); this.G.fx.confetti(this.me.pos); this.me.cheer = 2; this.G.showMsg('أحسنت! 🎉', 'go');
     this.after = { t: 1.5, f: () => {
       this.clean(); const prize = first ? (d.boss ? 300 : 40) : 12; let extra = '';
-      if (first) { progress.tales.done.push(d.id); if (d.boss) { const r = RIDES.length - 1; if (!progress.rides.has(r)) { progress.rides.add(r); extra = ` وسيارة «${RIDES[r].name}» 🪔`; } else { earn(150); extra = ' و١٥٠ ديناراً أخرى'; } } }
+      if (first) { progress.tales.done.push(d.id); if (d.boss) { const r = LAMP_RIDE; if (!progress.rides.has(r)) { progress.rides.add(r); extra = ` وسيارة «${RIDES[r].name}» 🪔`; } else { earn(150); extra = ' و١٥٠ ديناراً أخرى'; } } }
       earn(prize); save(); this.G.wallet(); this.refreshPeople();
       this.say(d, [...d.win, `🎁 ربحت ${AR(prize)} ديناراً${first && !d.boss ? ' وفانوساً 🏮' : ''}${extra}.`], 'متابعة ▶', null, () => {
         this.home(d);

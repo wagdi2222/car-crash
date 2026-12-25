@@ -1,7 +1,7 @@
 // التقدّم المحفوظ على الجهاز: الدنانير، ومشتريات المرآب، والكؤوس، والأرقام القياسية، وسيارة الشبح
 import { localStorageGet, localStorageSet } from './audio.js';
 import { PAINTS, FLAMES } from './kart.js';
-import { BODIES } from './looks.js';
+import { BODIES } from './cars.js';
 // الأول = سيارة المتسابق الأصلية
 export const RIDES = [{ name: 'سيارته', icon: '⭐', price: 0 }, ...BODIES];
 
