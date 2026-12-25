@@ -47,8 +47,9 @@ class Soup {
     for (const [a, b, c] of q) { cross(a, b, c, n); s += n[0] * hint[0] + n[1] * hint[1] + n[2] * hint[2]; }
     for (const [a, b, c] of q) if (s >= 0) this.tri(a, b, c); else this.tri(a, c, b);
   }
-  geo(deg) {
-    const T = this.t, N = T.length, F = new Float32Array(N), pos = new Float32Array(N * 3), nor = new Float32Array(N * 3), map = new Map(), n = [0, 0, 0], lim = Math.cos(deg * Math.PI / 180);
+  // shade(نقطة، ناظم) يعطي تظليلاً مخبوزاً في لون الرأس
+  geo(deg, shade) {
+    const T = this.t, N = T.length, F = new Float32Array(N), pos = new Float32Array(N * 3), nor = new Float32Array(N * 3), map = new Map(), n = [0, 0, 0], lim = Math.cos(deg * Math.PI / 180), col = shade ? new Float32Array(N * 3) : null;
     for (let i = 0; i < N; i += 3) { cross(T[i], T[i + 1], T[i + 2], n); F[i] = n[0]; F[i + 1] = n[1]; F[i + 2] = n[2]; }
     const key = (p) => Math.round(p[0] * 500) + ',' + Math.round(p[1] * 500) + ',' + Math.round(p[2] * 500);
     for (let i = 0; i < N; i++) { const k = key(T[i]); if (!map.has(k)) map.set(k, []); map.get(k).push(i - i % 3); }
@@ -56,8 +57,9 @@ class Soup {
       const f = i - i % 3, l = Math.hypot(F[f], F[f + 1], F[f + 2]) || 1; let x = 0, y = 0, z = 0;
       for (const o of map.get(key(T[i]))) { const m = Math.hypot(F[o], F[o + 1], F[o + 2]) || 1; if ((F[f] * F[o] + F[f + 1] * F[o + 1] + F[f + 2] * F[o + 2]) / (l * m) >= lim) { x += F[o]; y += F[o + 1]; z += F[o + 2]; } }
       const d = Math.hypot(x, y, z) || 1; nor.set([x / d, y / d, z / d], i * 3); pos.set(T[i], i * 3);
+      if (shade) col.fill(shade(T[i], y / d), i * 3, i * 3 + 3);
     }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); return g;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g;
   }
 }
 function cross(a, b, c, o) {
@@ -68,11 +70,12 @@ const mir = (g) => g.map((r) => r.map((p) => [-p[0], p[1], p[2]]));
 
 // دمج أشكال لها المادة نفسها (بألوان عند الحاجة)
 const tc = new THREE.Color();
-function merge(list, colors) {
+function merge(list, colors, uvs) {
   let n = 0; const P = list.map((e) => { let g = e.g.index ? e.g.toNonIndexed() : e.g; if (e.m) { if (g === e.g) g = g.clone(); g.applyMatrix4(e.m); } n += g.attributes.position.count; return g; });
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = colors ? new Float32Array(n * 3) : null; let o = 0;
-  P.forEach((g, i) => { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); const c = g.attributes.position.count; if (col) { tc.set(list[i].c === undefined ? 0xffffff : list[i].c); for (let k = 0; k < c; k++) { col[(o + k) * 3] = tc.r; col[(o + k) * 3 + 1] = tc.g; col[(o + k) * 3 + 2] = tc.b; } } o += c; });
+  P.forEach((g, i) => { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); const c = g.attributes.position.count; if (col && g.attributes.color) col.set(g.attributes.color.array, o * 3); else if (col) { tc.set(list[i].c === undefined ? 0xffffff : list[i].c); for (let k = 0; k < c; k++) { col[(o + k) * 3] = tc.r; col[(o + k) * 3 + 1] = tc.g; col[(o + k) * 3 + 2] = tc.b; } } o += c; });
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (uvs) { const uv = new Float32Array(n * 2); let q = 0; for (const g2 of P) { uv.set(g2.attributes.uv.array, q); q += g2.attributes.uv.count * 2; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
   g.userData.shared = true; // مشتركة بين كل السيارات من هذا الطراز، لا تُحذف مع السيارة
   return g;
 }
@@ -85,7 +88,7 @@ function rbox(w, h, d, r = 0.06) {
 
 // ---------- المواصفات ----------
 // كل النقاط [ع، ارتفاع] من الخلف إلى الأمام. F/R نهايتا الجانب، وbowF/bowR بروز المقدمة والمؤخرة في الوسط
-const SOFT = [[0, 0.9], [0.1, 0.955], [0.42, 1], [0.72, 0.99], [0.88, 0.965], [0.95, 0.935], [1, 0.885]];
+const SOFT = [[0, 0.915], [0.06, 0.965], [0.16, 0.985], [0.45, 0.99], [0.72, 1], [0.8, 0.99], [0.9, 0.965], [0.96, 0.93], [1, 0.885]];
 const BOXY = [[0, 0.95], [0.08, 0.985], [0.4, 1], [0.86, 0.995], [0.95, 0.98], [1, 0.95]];
 const FLAT = [[0, 0.93], [0.55, 1], [1, 0.94]];
 const SPEC = {
@@ -93,14 +96,14 @@ const SPEC = {
   arrow: {
     F: 2.62, R: -2.6, W: 1.36, bowF: 0.52, bowR: 0.24, sill: 0.27, wz: [1.86, -1.8], r: [0.5, 0.53], prof: SOFT, tF: 0.1, tR: 0.05, flare: 0.075,
     belt: [[-2.6, 1.12], [-1.8, 1.2], [-0.7, 1.06], [0.6, 1.0], [1.3, 1.05], [1.86, 1.08], [2.3, 0.9], [2.62, 0.7]], crown: 0.06,
-    roof: [[-2.25, 1.13], [-1.5, 1.42], [-0.6, 1.66], [0.05, 1.7], [0.45, 1.62], [1.45, 1.02]], rf: 0.4, rr: -0.75, side: [-1.35, 1.2], tumble: 0.42, roofMat: 'dark', wheel: 'blade', seat: 0.9, fit: 0.9,
+    roof: [[-2.25, 1.13], [-1.5, 1.39], [-0.6, 1.6], [0.05, 1.64], [0.45, 1.56], [1.5, 1.02]], rf: 0.4, rr: -0.75, side: [-1.35, 1.2], tumble: 0.42, roofMat: 'dark', wheel: 'blade', seat: 0.9, fit: 0.9,
     light: 'slash', tail: 'bar', wing: 1, diff: 1, scoop: 1,
   },
   // سيدان انسيابية كهربائية
   falcon: {
     F: 2.62, R: -2.68, W: 1.31, bowF: 0.42, bowR: 0.26, sill: 0.3, wz: [1.88, -1.86], r: [0.5, 0.5], prof: SOFT, tF: 0.1, tR: 0.08, flare: 0.035,
     belt: [[-2.68, 1.17], [-1.86, 1.2], [-0.6, 1.14], [0.8, 1.1], [1.88, 1.07], [2.32, 0.95], [2.62, 0.8]], crown: 0.075,
-    roof: [[-2.4, 1.19], [-1.6, 1.55], [-0.7, 1.83], [0.1, 1.87], [0.55, 1.77], [1.52, 1.12]], rf: 0.5, rr: -1.0, side: [-1.75, 1.3], tumble: 0.36, roofMat: 'dark', wheel: 'aero', seat: 1,
+    roof: [[-2.4, 1.19], [-1.6, 1.5], [-0.7, 1.75], [0.05, 1.79], [0.5, 1.7], [1.58, 1.12]], rf: 0.5, rr: -1.0, side: [-1.75, 1.3], tumble: 0.36, roofMat: 'dark', wheel: 'aero', seat: 1,
     light: 'blade', tail: 'wrap', lip: 1,
   },
   // دفع رباعي صندوقي فاخر
@@ -114,14 +117,14 @@ const SPEC = {
   pearl: {
     F: 2.68, R: -2.72, W: 1.31, bowF: 0.34, bowR: 0.2, sill: 0.3, wz: [1.92, -1.84], r: [0.51, 0.51], prof: SOFT, tF: 0.08, tR: 0.07, flare: 0.03,
     belt: [[-2.72, 1.19], [-1.84, 1.23], [-0.4, 1.17], [0.9, 1.13], [1.92, 1.1], [2.4, 1.0], [2.68, 0.86]], crown: 0.085,
-    roof: [[-2.2, 1.21], [-1.45, 1.62], [-0.75, 1.88], [0.1, 1.92], [0.55, 1.82], [1.4, 1.15]], rf: 0.5, rr: -0.98, side: [-1.6, 1.2], tumble: 0.34, roofMat: 'paint', wheel: 'multi', seat: 1.02,
+    roof: [[-2.2, 1.21], [-1.45, 1.56], [-0.75, 1.8], [0.05, 1.84], [0.5, 1.75], [1.48, 1.15]], rf: 0.5, rr: -0.98, side: [-1.6, 1.2], tumble: 0.34, roofMat: 'paint', wheel: 'multi', seat: 1.02,
     light: 'dragon', tail: 'knot', chrome: 1,
   },
   // كروس أوفر عائلية
   wave: {
     F: 2.52, R: -2.56, W: 1.33, bowF: 0.36, bowR: 0.2, sill: 0.36, wz: [1.8, -1.76], r: [0.54, 0.54], prof: SOFT, tF: 0.09, tR: 0.06, flare: 0.04,
     belt: [[-2.56, 1.36], [-1.76, 1.36], [-0.4, 1.28], [0.8, 1.24], [1.8, 1.2], [2.25, 1.08], [2.52, 0.94]], crown: 0.085,
-    roof: [[-2.6, 1.36], [-2.2, 1.78], [-1.7, 2.04], [-0.5, 2.14], [0.2, 2.12], [0.6, 2.0], [1.5, 1.26]], rf: 0.55, rr: -1.75, side: [-2.1, 1.26], tumble: 0.27, roofMat: 'dark', wheel: 'star', seat: 1.1, clad: 1,
+    roof: [[-2.6, 1.36], [-2.2, 1.74], [-1.7, 1.97], [-0.5, 2.05], [0.15, 2.03], [0.55, 1.92], [1.52, 1.26]], rf: 0.55, rr: -1.75, side: [-2.1, 1.26], tumble: 0.27, roofMat: 'dark', wheel: 'star', seat: 1.1, clad: 1,
     light: 'split', tail: 'bar', roofWing: 1,
   },
   // سيارة خارقة ذهبية التفاصيل
@@ -148,166 +151,208 @@ const SPEC = {
 };
 
 // ---------- البناء ----------
-const NT = [0, 0.05, 0.12, 0.24, 0.42, 0.58, 0.72, 0.82, 0.89, 0.95, 1], NU = [-1, -0.94, -0.84, -0.7, -0.5, -0.25, 0, 0.25, 0.5, 0.7, 0.84, 0.94, 1];
-function build(kind, open) {
-  const s = SPEC[kind], sharp = s.sharp, W = s.W, belt = curve(s.belt, sharp), roof = curve(s.roof, sharp), prof = curve(s.prof, sharp), sill = s.sill;
+// دقة الشبكة: كاملة، ومخففة للجودة المنخفضة
+const FULL = { NT: [0, 0.04, 0.09, 0.16, 0.28, 0.42, 0.56, 0.66, 0.72, 0.755, 0.79, 0.84, 0.89, 0.93, 0.96, 0.985, 1], HU: [0, 0.2, 0.4, 0.58, 0.72, 0.83, 0.91, 0.96, 0.985, 0.996, 1] };
+const LITE = { NT: [0, 0.09, 0.28, 0.56, 0.72, 0.755, 0.79, 0.89, 0.96, 1], HU: [0, 0.3, 0.58, 0.8, 0.92, 0.98, 1] };
+const ZS = 1.07; // طول السيارة بالنسبة لعرضها كالسيارات الحقيقية
+const GB = 0x0a0b0d; // أسود لامع
+function build(kind, open, lite) {
+  const { NT, HU } = lite ? LITE : FULL, NU = [...HU.slice(1).reverse().map((u) => -u), ...HU], den = (n) => lite ? Math.max(2, Math.round(n * 0.6)) : n;
+  const q0 = SPEC[kind], zp = (a) => a.map(([z, y]) => [z * ZS, y]), s = { ...q0, F: q0.F * ZS, R: q0.R * ZS, wz: q0.wz.map((z) => z * ZS), belt: zp(q0.belt), roof: zp(q0.roof), rf: q0.rf * ZS, rr: q0.rr * ZS, side: q0.side.map((z) => z * ZS) };
+  const sharp = s.sharp, boxy = kind === 'rider', W = s.W, belt = curve(s.belt, sharp), roof = curve(s.roof, sharp), prof = curve(s.prof, sharp), sill = s.sill, two = kind === 'arrow' || kind === 'lamp';
   const S = {}, L = {}, soup = (m) => S[m] || (S[m] = new Soup());
   // قطعة جاهزة: مادة، شكل، موضع، دوران، لون
-  const add = (m, g, x = 0, y = 0, z = 0, r, c, k) => { const o = new THREE.Object3D(); o.position.set(x, y, z); if (r) o.rotation.set(...r); if (k) o.scale.set(...k); o.updateMatrix(); (L[m] = L[m] || []).push({ g, m: o.matrix.clone(), c }); };
-  const both = (f) => { f(1); f(-1); };
-  const zr = s.roof[0][0], zf = s.roof[s.roof.length - 1][0], AR = s.r.map((r) => r + (s.clad ? 0.08 : 0.055));
-  const plan = (z) => 1 - s.tF * sm((z - 0.9) / (s.F - 0.9)) - s.tR * sm((-0.9 - z) / (-0.9 - s.R));
-  const half = (z, y) => { const t = (y - sill) / (belt(z) - sill); let w = W * plan(z) * prof(t); if (s.flare) for (const c of s.wz) w += s.flare * Math.exp(-Math.pow((z - c) / 0.62, 2)) * sm(t * 3) * (1 - 0.35 * sm((t - 0.7) / 0.3)); return w; };
-  // ميل الواجهة: أبرز نقطة عند ارتفاع المصد
-  const rake = (y, e) => e > 0 ? (sharp ? 0.22 : 0.3) * Math.pow(Math.max(0, Math.abs(y - 0.62) - 0.06), 2) * (y > 0.62 ? 2 : 1.2) : 0.22 * Math.pow(Math.max(0, Math.abs(y - 0.8) - 0.1), 2);
+  const add = (m, g, x = 0, y = 0, z = 0, r, c, k) => { const o = new THREE.Object3D(); o.position.set(x, y, z); if (r) o.rotation.set(...r); if (k) o.scale.set(...k); o.updateMatrix(); (L[m] = L[m] || []).push({ g, m: o.matrix.clone(), c: m === 'dark' && !c ? GB : m === 'paint' ? undefined : c }); };
+  const both = (f) => { f(1); f(-1); }, bell = (x, w) => Math.exp(-x * x / (w * w));
+  const zr = s.roof[0][0], zf = s.roof[s.roof.length - 1][0], AR = s.r.map((r) => r + (s.clad ? 0.07 : 0.045));
+  const plan = (z) => 1 - s.tF * sm((z - 1.5) / (s.F - 1.3)) - s.tR * sm((-1.4 - z) / (-1.2 - s.R));
+  const doorZ = (z) => sm((z - s.wz[1] - AR[1]) / 0.35) * sm((s.wz[0] - AR[0] - z) / 0.35), ends = (z) => sm((s.F - z) / 0.7) * sm((z - s.R) / 0.7);
+  // نصف العرض عند أي نقطة: مقطع + انتفاخ الرفارف + خط الكتف + تقعّر الأبواب + شفة حول العجلة
+  const half = (z, y) => {
+    const t = (y - sill) / (belt(z) - sill); let w = W * plan(z) * prof(t);
+    if (s.flare) for (const c of s.wz) w += s.flare * bell(z - c, 0.66) * sm(t * 3) * (1 - 0.35 * sm((t - 0.7) / 0.3));
+    if (!sharp) { const D = doorZ(z); w += (boxy ? 0.008 : 0.022) * ends(z) * bell(t - 0.757, 0.035) - (boxy ? 0.012 : 0.045) * D * bell(t - 0.42, 0.19) + 0.02 * D * bell(t - 0.09, 0.06); }
+    return w;
+  };
+  // الواجهة: أبرز نقطة عند المصد، وحافة علوية مدوّرة مع الغطاء
+  const lipR = (y, b, h, r) => { const q = Math.max(0, Math.min(1, (y - b + h) / h)); return r * (1 - Math.sqrt(1 - q * q * 0.98)); };
+  const rake = (y, e) => { const b = belt(e > 0 ? s.F : s.R); return e > 0 ? (sharp ? 0.22 : 0.5) * Math.pow(Math.max(0, Math.abs(y - 0.58) - 0.06), 2) * (y > 0.58 ? 1.4 : 1.6) + (sharp ? 0 : lipR(y, b, 0.11, 0.1)) : 0.3 * Math.pow(Math.max(0, Math.abs(y - 0.82) - 0.1), 2) + (sharp || boxy ? 0 : lipR(y, b, 0.06, 0.04)); };
   const kE = (z) => z > 0 ? sm((z - s.F + 0.45) / 0.45) : sm((s.R + 0.45 - z) / 0.45);
-  const bow = (u, e) => (e > 0 ? s.bowF : s.bowR) * (1 - Math.pow(Math.abs(u), sharp ? 1.6 : 2.5));
+  const bow = (u, e) => { const a = Math.min(1, Math.abs(u)); return (e > 0 ? s.bowF : s.bowR) * (sharp ? 1 - Math.pow(a, 1.6) : Math.pow(Math.max(0, 1 - Math.pow(a, 2.7)), 0.56)); };
   const sideP = (z, y, o = 0) => [half(z, y) + o, y, z - Math.sign(z) * kE(z) * rake(y, z)];
-  const endP = (e, u, y, o = 0) => { const z = e > 0 ? s.F : s.R; return [u * half(z, y), y, z + e * (bow(u, e) - rake(y, e) + o)]; };
-  const topP = (z, u, dy = 0) => { const e = Math.sign(z), b = belt(z), k = e > 0 ? sm((z - s.F + 1.1) / 1.1) : sm((s.R + 0.5 - z) / 0.5); return [u * half(z, b), b + s.crown * (1 - u * u) * (1 - kE(z)) + dy, z + e * (k * bow(u, e) - kE(z) * rake(b, e))]; };
+  const endQ = (e, u, y) => { const z = e > 0 ? s.F : s.R; return [u * half(z, y), y, z + e * (bow(u, e) - rake(y, e))]; }, tn = [0, 0, 0];
+  // نقطة على الواجهة مرفوعة عن السطح باتجاه الناظم
+  const endP = (e, u, y, o = 0) => { const p = endQ(e, u, y); if (!o) return p; const c = Math.max(-0.997, Math.min(0.997, u)); cross(endQ(e, c - 0.003, y), endQ(e, c + 0.003, y), endQ(e, c, y + 0.01), tn); const l = Math.hypot(...tn) * (tn[2] * e < 0 ? -1 : 1) || 1; return [p[0] + tn[0] / l * o, y + tn[1] / l * o, p[2] + tn[2] / l * o]; };
+  const topP = (z, u, dy = 0) => {
+    const e = Math.sign(z), b = belt(z), k = e > 0 ? sm((z - s.F + 1.1) / 1.1) : sm((s.R + 0.5 - z) / 0.5), a = Math.abs(u);
+    const hood = !sharp && z > zf - 0.2 ? 0.02 * bell(a - 0.66, 0.09) * Math.sin(Math.PI * Math.max(0, Math.min(1, (z - zf + 0.2) / (s.F - zf + 0.2)))) : 0;
+    return [u * half(z, b), b + s.crown * (1 - u * u) * (1 - kE(z)) + hood + dy, z + e * (k * bow(u, e) - kE(z) * rake(b, e))];
+  };
   const SK = soup('paint');
 
   // ---- جانبا البدن مع فتحات العجلات ----
-  const cols = [], arch = (i) => { const c = s.wz[i], R = AR[i], ay = s.r[i], C = []; C.push([c - R, sill]); for (let k = 0; k <= 16; k++) { const a = Math.PI * (1 - k / 16); let z = c + Math.cos(a) * R, y = ay + Math.sin(a) * R; if (sharp) { const q = k / 16 * 2 - 1; z = c + q * R; y = ay + Math.min(1, (1 - Math.abs(q)) * 2.1) * R * 0.84; } C.push([z, y]); } C.push([c + R, sill]); return C; };
-  const seg = (a, b, n) => { for (const z of range(a, b, n).slice(1, -1)) cols.push([z, sill]); };
-  cols.push([s.R, sill]); seg(s.R, s.wz[1] - AR[1], 4); cols.push(...arch(1)); seg(s.wz[1] + AR[1], s.wz[0] - AR[0], 14); cols.push(...arch(0)); seg(s.wz[0] + AR[0], s.F, 5); cols.push([s.F, sill]);
-  const sg = cols.map(([z, yb]) => NT.map((t) => sideP(z, mix(yb, belt(z), t)))); SK.grid(sg, [1, 0, 0]); SK.grid(mir(sg), [-1, 0, 0]);
+  const AN = lite ? 12 : 20, cols = [], arch = (i) => { const c = s.wz[i], R = AR[i], ay = s.r[i], C = []; C.push([c - R, sill]); for (let k = 0; k <= AN; k++) { const a = Math.PI * (1 - k / AN); let z = c + Math.cos(a) * R, y = ay + Math.sin(a) * R; if (sharp) { const q = k / AN * 2 - 1; z = c + q * R; y = ay + Math.min(1, (1 - Math.abs(q)) * 2.1) * R * 0.84; } C.push([z, y]); } C.push([c + R, sill]); return C; };
+  const A0 = arch(0), A1 = arch(1), seg = (a, b, n) => { const m = [...range(a, b, n).slice(1, -1), ...[0.025, 0.055, 0.1].flatMap((d) => [a > s.R + 0.01 ? a + d : 0, b < s.F - 0.01 ? b - d : 0]).filter((z) => z && z > a && z < b)].sort((p, q) => p - q); for (const z of m) cols.push([z, sill]); };
+  cols.push([s.R, sill]); seg(s.R, s.wz[1] - AR[1], 5); cols.push(...A1); seg(s.wz[1] + AR[1], s.wz[0] - AR[0], 14); cols.push(...A0); seg(s.wz[0] + AR[0], s.F, 6); cols.push([s.F, sill]);
+  const twin = (m, g, h) => { soup(m).grid(g, h); soup(m).grid(mir(g), [-h[0], h[1], h[2]]); };
+  twin('paint', cols.map(([z, yb]) => NT.map((t) => sideP(z, mix(yb, belt(z), t)))), [1, 0, 0]);
+  // شفة بارزة حول فتحة العجلة
+  if (!sharp) for (const i of [0, 1]) twin('paint', range(-0.12, 1.12, den(26)).map((t) => { const a = Math.PI * (1 - t); return [[-0.004, 0.012], [0.006, 0.022], [0.03, 0.02], [0.052, 0.008], [0.066, -0.004]].map(([d, o]) => { const z = s.wz[i] + Math.cos(a) * (AR[i] + d), y = Math.max(sill + 0.02, s.r[i] + Math.sin(a) * (AR[i] + d)); return sideP(z, Math.min(y, belt(z) - 0.03), o); }); }), [1, 0, 0]);
+  for (const A of [A0, A1]) twin('well', A.map(([z, y]) => [sideP(z, y), [half(z, y) - 0.16, y, z]]), [0, 1, 0]); // سماكة حافة الرفرف
   // ---- الواجهتان ----
   for (const e of [1, -1]) { const z = e > 0 ? s.F : s.R; SK.grid(NT.map((t) => NU.map((u) => endP(e, u, mix(sill, belt(z), t)))), [0, 0, e]); }
   // ---- غطاء المقدمة والصندوق الخلفي وحافة النوافذ ----
-  SK.grid(range(zf - 0.14, s.F, 14).map((z) => NU.map((u) => topP(z, u))), [0, 1, 0]);
+  SK.grid(range(0, 1, den(18)).map((t) => NU.map((u) => topP(mix(zf - 0.14, s.F, 1 - Math.pow(1 - t, 1.5)), u))), [0, 1, 0]);
   const deck = open ? -0.95 : Math.max(zr + 0.12, s.R + 0.1);
-  SK.grid(range(s.R, deck, open ? 14 : 8).map((z) => NU.map((u) => topP(z, u))), [0, 1, 0]);
-  const cb = (z) => half(z, belt(z)) - 0.035;
-  { const g = range(Math.min(deck, zr), zf, 18).map((z) => [topP(z, 1), [cb(z) - 0.16, belt(z) + 0.004, z]]); soup('dark').grid(g, [0, 1, 0]); soup('dark').grid(mir(g), [0, 1, 0]); }
+  SK.grid(range(0, 1, open ? 14 : 9).map((t) => NU.map((u) => topP(mix(s.R, deck, Math.pow(t, 1.4)), u))), [0, 1, 0]);
+  const cb = (z) => half(z, belt(z)) - 0.03;
+  twin('dark', range(Math.min(deck, zr), zf, 18).map((z) => [topP(z, 1), [cb(z) - 0.16, belt(z) + 0.004, z]]), [0, 1, 0]);
 
-  const two = kind === 'arrow' || kind === 'lamp';
   // ---- المقصورة الزجاجية ----
-  const cw = (z, y) => cb(z) - s.tumble * Math.pow(Math.max(0, y - belt(z)), 1.12);
+  const cw = (z, y) => { const h = Math.max(0, y - belt(z)); return cb(z) - s.tumble * Math.pow(h, 1.12) - (sharp ? 0 : 0.05 * h * h); };
   const yF = roof(s.rf), yR = roof(s.rr), rc = sharp ? 0.012 : 0.07;
-  const cabP = (z, u, o = 0) => { const y = Math.max(roof(z), belt(z)), x = cw(z, y); let k = 0; if (z > s.rf) k = (yF - y) / (yF - belt(zf)) * 0.22; else if (z < s.rr) k = -(yR - y) / (yR - belt(zr)) * (kind === 'rider' ? 0.03 : 0.16); return [u * x, y + rc * (1 - u * u) + o, z + (sharp ? 0 : k * (1 - u * u))]; };
+  const cabP = (z, u, o = 0) => { const y = Math.max(roof(z), belt(z)), x = cw(z, y); let k = 0; if (z > s.rf) k = (yF - y) / (yF - belt(zf)) * 0.26; else if (z < s.rr) k = -(yR - y) / (yR - belt(zr)) * (boxy ? 0.03 : 0.2); return [u * x, y + rc * (1 - Math.pow(Math.abs(u), 2.4)) + o, z + (sharp ? 0 : k * (1 - u * u))]; };
   const cabS = (z, t, o = 0) => { const b = belt(z), y = mix(b, Math.max(roof(z), b), t); return [cw(z, y) + o, y, z]; };
-  const top = (a, b, n, m, o = 0, us = NU) => soup(m).grid(range(a, b, n).map((z) => us.map((u) => cabP(z, u, o))), [0, 1, 0]);
-  const sideW = (a, b, n, m, o = 0, t0 = 0, t1 = 1) => { const g = range(a, b, n).map((z) => range(t0, t1, 5).map((t) => cabS(z, t, o))); soup(m).grid(g, [1, 0, 0]); soup(m).grid(mir(g), [-1, 0, 0]); };
-  const rail = (a, b, n, m, r) => { for (const q of [1, -1]) { const pts = range(a, b, n).map((z) => { const p = cabP(z, 1); return new THREE.Vector3(q * (p[0] - r * 0.35), p[1] - r * 0.25, p[2]); }); add(m, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', sharp ? 0 : 0.5), n + 4, r, 5)); } };
-  top(s.rf, zf, 10, 'glass');
+  const CU = [-1, -0.97, -0.9, -0.78, -0.6, -0.35, 0, 0.35, 0.6, 0.78, 0.9, 0.97, 1];
+  const top = (a, b, n, m, o = 0, us = CU) => soup(m).grid(range(a, b, n).map((z) => us.map((u) => cabP(z, u, o))), [0, 1, 0]);
+  const sideW = (a, b, n, m, o = 0, t0 = 0, t1 = 1) => twin(m, range(a, b, n).map((z) => range(t0, t1, 5).map((t) => cabS(z, t, o))), [1, 0, 0]);
+  const rail = (a, b, n, m, r, dx = 0.35, dy = 0.25) => { for (const q of [1, -1]) { const pts = range(a, b, n).map((z) => { const p = cabP(z, 1); return new THREE.Vector3(q * (p[0] - r * dx), p[1] - r * dy, p[2]); }); add(m, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', sharp ? 0 : 0.5), n + 4, r, 6)); } };
+  top(s.rf, zf, 12, 'glass');
+  // إطار أسود حول الزجاج الأمامي، ومسّاحتان
+  top(s.rf, s.rf + 0.09, 1, 'dark', 0.004); for (const us of [[0.945, 0.97, 1], [-1, -0.97, -0.945]]) top(s.rf, zf, 12, 'dark', 0.004, us);
+  if (!sharp) for (const [u0, u1] of [[-0.72, -0.02], [0.02, 0.72]]) add('dark', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(range(u0, u1, 5).map((u) => new THREE.Vector3(...cabP(zf - 0.07 - (u - u0) * 0.09, u, 0.028)))), 8, 0.012, 4));
   if (!open) {
-    top(s.rr, s.rf, 10, s.roofMat); top(zr, s.rr, 12, s.bed ? 'dark' : 'tint');
+    top(s.rr, s.rf, 12, s.roofMat); top(zr, s.rr, 14, s.bed ? 'dark' : 'tint');
     // بطانة السقف من الداخل، وزجاج خلفي مظلل
-    soup('dark').grid(range(s.rr - 0.1, s.rf, 10).map((z) => NU.map((u) => cabP(z, u * 0.97, -0.035))), [0, -1, 0]);
-    const zb = two ? s.side[0] : (s.side[0] + s.side[1]) / 2 - 0.05; sideW(zb, s.side[1], 14, 'glass'); if (!two) sideW(s.side[0], zb, 12, 'tint'); sideW(s.side[1], zf, 4, 'dark'); if (s.side[0] > zr + 0.05) sideW(zr, s.side[0], 8, 'paint');
-    rail(zr, zf, 26, 'paint', sharp ? 0.045 : 0.036);
-    // العمود الأوسط، وخط لامع أسفل النوافذ
-    const mid = (s.side[0] + s.side[1]) / 2 - (s.side[0] > -1 ? 9 : 0.05); if (mid > -5) sideW(mid - 0.07, mid + 0.07, 1, 'dark', 0.006);
-    if (kind === 'rider' || kind === 'wave') sideW(-1.62, -1.5, 1, 'dark', 0.006);
-    sideW(s.side[0], s.side[1] + 0.12, 22, s.chrome ? 'chrome' : 'dark', 0.008, 0, 0.05);
-  } else { rail(s.rf, zf, 10, 'paint', 0.05); const p = cabP(s.rf, 1); add('paint', new THREE.CapsuleGeometry(0.05, p[0] * 2 - 0.1, 3, 8), 0, p[1] + 0.02, s.rf, [0, 0, Math.PI / 2]); }
+    soup('dark').grid(range(s.rr - 0.1, s.rf, 10).map((z) => CU.map((u) => cabP(z, u * 0.97, -0.035))), [0, -1, 0]);
+    const zb = two ? s.side[0] : (s.side[0] + s.side[1]) / 2 - 0.05; sideW(zb, s.side[1], 14, 'glass'); if (!two) sideW(s.side[0], zb, 12, 'tint');
+    sideW(s.side[1], zf, 4, 'dark'); if (s.side[0] > zr + 0.05) sideW(zr, s.side[0], 10, 'paint');
+    rail(zr, zf, 26, 'paint', sharp ? 0.045 : 0.04); if (!s.bed) for (const us of [[0.93, 0.965, 1], [-1, -0.965, -0.93]]) top(zr, s.rr, 12, 'dark', 0.004, us);
+    // إطار النوافذ والعمود الأوسط
+    if (!two) sideW(zb - 0.075, zb + 0.075, 1, 'dark', 0.006); if (boxy || kind === 'wave') sideW(-1.76, -1.64, 1, 'dark', 0.006);
+    sideW(s.side[0], s.side[1] + 0.12, 22, s.chrome ? 'chrome' : 'dark', 0.008, 0, 0.055); sideW(s.side[0], s.side[1], 22, 'dark', 0.004, 0.9, 1); sideW(s.side[0], s.side[0] + 0.05, 1, 'dark', 0.004);
+  } else { rail(s.rf, zf, 10, 'paint', 0.05); const p = cabP(s.rf, 1); add('dark', new THREE.CapsuleGeometry(0.045, p[0] * 2 - 0.1, 3, 8), 0, p[1] + 0.02, s.rf, [0, 0, Math.PI / 2]); }
 
   // ---- خطوط وقطع على سطح البدن ----
   // شريط يتبع مساراً [ع، ص] على الجانب
-  const strip = (m, path, w, o = 0.008) => {
-    const g = path.map((p, i) => { const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nz = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; return [sideP(p[0] - nz, p[1] - ny, o), sideP(p[0] + nz, p[1] + ny, o)]; });
-    soup(m).grid(g, [1, 0, 0]); soup(m).grid(mir(g), [-1, 0, 0]);
-  };
+  const strip = (m, path, w, o = 0.005) => twin(m, path.map((p, i) => { const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nz = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; return [sideP(p[0] - nz, p[1] - ny, o), sideP(p[0] + nz, p[1] + ny, o)]; }), [1, 0, 0]);
+  // خط على الغطاء العلوي: نقاط [ع، u]
+  const topLine = (path, w = 0.014) => { const P = path.map(([z, u]) => topP(z, u, 0.005)); soup('dark').grid(P.map((p, i) => { const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1, nx = -(b[2] - a[2]) / l * w / 2, nz = (b[0] - a[0]) / l * w / 2; return [[p[0] - nx, p[1], p[2] - nz], [p[0] + nx, p[1], p[2] + nz]]; }), [0, 1, 0]); };
   // رقعة على الواجهة الأمامية (e=1) أو الخلفية (e=-1): حدودها دوال من u
   const face = (m, e, u0, u1, y0, y1, o = 0.012, n = 12) => {
-    const f = (q, u) => typeof q === 'function' ? q(u) : q, g = range(0, 1, 4).map((t) => range(u0, u1, n).map((u) => endP(e, u, mix(f(y0, u), f(y1, u), t), o)));
-    soup(m).grid(g, [0, 0, e]);
+    const f = (q, u) => typeof q === 'function' ? q(u) : q, us = [...new Set([...range(u0, u1, den(n)), ...NU.filter((u) => u > u0 + 1e-3 && u < u1 - 1e-3)])].sort((a, b) => a - b);
+    soup(m).grid(range(0, 1, 4).map((t) => us.map((u) => endP(e, u, mix(f(y0, u), f(y1, u), t), o))), [0, 0, e]);
   };
   const pair = (m, e, u0, u1, y0, y1, o, n) => { face(m, e, u0, u1, y0, y1, o, n); const w = (q) => typeof q === 'function' ? (u) => q(-u) : q; face(m, e, -u1, -u0, w(y0), w(y1), o, n); };
-  const sideBox = (m, z0, z1, y0, y1, o = 0.01, n = 5) => { const f = (q, z) => typeof q === 'function' ? q(z) : q, g = range(z0, z1, n).map((z) => range(0, 1, 3).map((t) => sideP(z, mix(f(y0, z), f(y1, z), t), o))); soup(m).grid(g, [1, 0, 0]); soup(m).grid(mir(g), [-1, 0, 0]); };
-  // فواصل الأبواب والمقابض
-  const d1 = Math.min(s.side[1] - 0.12, s.wz[0] - AR[0] - 0.12), d2 = two ? -0.72 : (s.side[0] + s.side[1]) / 2 - 0.05, lo = sill + 0.12, door = (z, lean = 0) => range(0, 1, 8).map((t) => [z + lean * (1 - t), mix(lo, belt(z) - 0.02, t)]);
-  strip('dark', door(d1, 0.1), 0.022); strip('dark', door(d2), 0.022); if (!two) { const d3 = s.wz[1] + AR[1] + 0.02; strip('dark', range(0, 1, 8).map((t) => [mix(d3 + 0.1, d3 - 0.25, sm(t)), mix(lo + 0.05, belt(d3) - 0.02, t)]), 0.022); strip('dark', range(d3 + 0.1, d1 + 0.1, 12).map((z) => [z, lo]), 0.022); } else strip('dark', range(d2, d1 + 0.1, 10).map((z) => [z, lo]), 0.022);
-  if (!sharp) { strip(s.chrome ? 'chrome' : 'dark', range(d2 + 0.1, d2 + 0.42, 3).map((z) => [z, belt(z) - 0.17]), 0.05, 0.02); if (!two) strip(s.chrome ? 'chrome' : 'dark', range(d2 - 0.82, d2 - 0.5, 3).map((z) => [z, belt(z) - 0.17]), 0.05, 0.02); }
-  // عتبات سفلية داكنة، وحواف العجلات لسيارات البر
-  sideBox('dark', s.wz[1] + AR[1], s.wz[0] - AR[0], sill, sill + (s.clad ? 0.16 : 0.09), 0.014, 12);
-  if (s.chrome) strip('chrome', range(s.wz[1] + AR[1] + 0.05, s.wz[0] - AR[0] - 0.05, 12).map((z) => [z, sill + 0.13]), 0.03, 0.016);
-  if (s.clad) for (const i of [0, 1]) { const c = s.wz[i], R = AR[i] + 0.05; strip('dark', sharp ? [[-1, 0], [-0.5, 1], [0.5, 1], [1, 0]].reduce((o, p, k, q) => { if (k) for (let j = 1; j <= 5; j++) o.push([c + mix(q[k - 1][0], p[0], j / 5) * R, s.r[i] - 0.06 + mix(q[k - 1][1], p[1], j / 5) * (R * 0.84 + 0.06)]); else o.push([c - R, s.r[i] - 0.06]); return o; }, []) : range(0, 1, 18).map((t) => { const a = Math.PI * (1.02 - t * 1.04); return [c + Math.cos(a) * R, s.r[i] + Math.sin(a) * R]; }), 0.13, 0.03); }
-  // تجاويف العجلات من الداخل
-  for (const i of [0, 1]) both((q) => add('well', new THREE.CylinderGeometry(AR[i], AR[i], 0.62, 16, 1, true, -0.25, Math.PI + 0.5), q * (W - (i ? 0.44 : 0.52)), s.r[i], s.wz[i], [0, 0, Math.PI / 2], 0, sharp ? [0.8, 1, 1] : null));
-  add('vc', box(1.5, 0.5, s.F - s.R + 0.1), 0, sill + 0.21, (s.F + s.R) / 2, null, 0x08090b); // أرضية وهيكل
+  const sideBox = (m, z0, z1, y0, y1, o = 0.01, n = 6) => { const f = (q, z) => typeof q === 'function' ? q(z) : q; twin(m, range(z0, z1, n).map((z) => range(0, 1, 4).map((t) => sideP(z, mix(f(y0, z), f(y1, z), t), o))), [1, 0, 0]); };
+  // فواصل الأبواب والمقابض الغائرة
+  const d1 = Math.min(s.side[1] - 0.12, s.wz[0] - AR[0] - 0.14), d2 = two ? -0.78 : (s.side[0] + s.side[1]) / 2 - 0.05, d3 = s.wz[1] + AR[1] + 0.03, lo = sill + 0.13, door = (z, lean = 0) => range(0, 1, 26).map((t) => [z + lean * (1 - t), mix(lo, belt(z) - 0.015, t)]), PG = 0.013;
+  strip('dark', door(d1, 0.1), PG); strip('dark', door(d2), PG);
+  if (!two) { strip('dark', range(0, 1, 26).map((t) => [mix(d3 + 0.12, d3 - 0.25, sm(t)), mix(lo, belt(d3) - 0.015, t)]), PG); strip('dark', range(d3 + 0.12, d1 + 0.1, 14).map((z) => [z, lo]), PG); } else strip('dark', range(d2, d1 + 0.1, 12).map((z) => [z, lo]), PG);
+  if (!sharp) for (const z of two ? [d2 + 0.12] : [d2 + 0.1, d2 - 0.95]) { const y = (q) => belt(q) - 0.12; sideBox('dark', z, z + 0.34, (q) => y(q) - 0.03, (q) => y(q) + 0.03, 0.004); sideBox(s.chrome ? 'chrome' : 'paint', z + 0.012, z + 0.328, (q) => y(q) - 0.021, (q) => y(q) + 0.021, 0.01); }
+  // فاصل المصد عن الرفرف، ومنفذ الشحن
+  if (!sharp) { const a = s.wz[0] + AR[0], y0 = s.r[0] + 0.1; strip('dark', range(0, 1, 5).map((t) => [mix(a + 0.01, s.F - 0.03, t), mix(y0, y0 + 0.06, t)]), PG); const b = s.wz[1] - AR[1]; strip('dark', range(0, 1, 5).map((t) => [mix(b - 0.01, s.R + 0.03, t), mix(y0, y0 + 0.08, t)]), PG);
+    const c = s.wz[1] - 0.06, y = Math.min(belt(c) - 0.13, s.r[1] + AR[1] + 0.13); if (y > s.r[1] + AR[1] + 0.07) strip('dark', range(0, 1, 16).map((t) => [c + Math.cos(t * 6.2832) * 0.075, y + Math.sin(t * 6.2832) * 0.05]), 0.009); }
+  // غطاء المقدمة وغطاء الصندوق: خطوط الفصل
+  if (!sharp) { const zn = s.F - 0.16; for (const q of [1, -1]) topLine(range(zf + 0.02, zn, 14).map((z) => [z, q * (0.87 - 0.03 * (z - zf))])); topLine(range(-0.83, 0.83, 18).map((u) => [zn, u])); if (zr > s.R + 0.35) for (const q of [1, -1]) topLine(range(s.R + 0.02, zr + 0.05, 6).map((z) => [z, q * 0.84])); const bR = belt(s.R); pair('dark', -1, 0.835, 0.845, sill + 0.42, bR - 0.02, 0.005, 1); face('dark', -1, -0.84, 0.84, sill + 0.415, sill + 0.427, 0.005, 14); }
+  // عتبات سفلية داكنة منسحبة للداخل، وحواف العجلات لسيارات البر
+  const a1 = s.wz[1] + AR[1], a0 = s.wz[0] - AR[0];
+  sideBox('dark', a1, a0, sill, sill + (s.clad ? 0.15 : 0.065), 0.012, 14); twin('dark', range(a1, a0, 6).map((z) => [[half(z, sill) + 0.012, sill, z], [half(z, sill) - 0.12, sill - 0.09, z]]), [1, -0.5, 0]);
+  if (s.chrome) strip('chrome', range(a1 + 0.05, a0 - 0.05, 12).map((z) => [z, sill + 0.115]), 0.024, 0.014);
+  if (s.clad) for (const i of [0, 1]) { const c = s.wz[i], R = AR[i] + 0.045; strip('dark#16171a', sharp ? [[-1, 0], [-0.5, 1], [0.5, 1], [1, 0]].reduce((o, p, k, q) => { if (k) for (let j = 1; j <= 5; j++) o.push([c + mix(q[k - 1][0], p[0], j / 5) * R, s.r[i] - 0.06 + mix(q[k - 1][1], p[1], j / 5) * (R * 0.84 + 0.06)]); else o.push([c - R, s.r[i] - 0.06]); return o; }, []) : range(0, 1, 22).map((t) => { const a = Math.PI * (1.02 - t * 1.04); return [c + Math.cos(a) * R, s.r[i] + Math.sin(a) * R]; }), 0.11, 0.022); }
+  // تجاويف العجلات من الداخل، والهيكل السفلي
+  const wx = s.wz.map((z, i) => half(z, s.r[i] + AR[i] + 0.02) - 0.215);
+  for (const i of [0, 1]) both((q) => add('well', new THREE.CylinderGeometry(AR[i], AR[i], 0.5, 16, 1, true, -0.25, Math.PI + 0.5), q * (wx[i] - 0.18), s.r[i], s.wz[i], [0, 0, Math.PI / 2], 0, sharp ? [0.8, 1, 1] : null));
+  add('vc', box(1.5, 0.5, s.F - s.R - 0.16), 0, sill + 0.17, (s.F + s.R) / 2, null, 0x08090b);
 
   // ---- المصابيح والشبك ----
-  const bF = belt(s.F), bR = belt(s.R), H = 'head', T = 'tail', D = 'dark';
-  const plate = (e, y) => face('vc_plate', e, -0.2, 0.2, y - 0.055, y + 0.055, 0.03, 3);
-  if (s.light === 'slash') { pair(D, 1, 0.6, 0.97, (u) => 0.52 + (u - 0.6) * 0.16, (u) => 0.6 + (u - 0.6) * 0.2, 0.012); pair(H, 1, 0.63, 0.96, (u) => 0.555 + (u - 0.6) * 0.17, (u) => 0.585 + (u - 0.6) * 0.19, 0.02); face(D, 1, -0.5, 0.5, 0.31, (u) => 0.45 - u * u * 0.12, 0.012); pair(D, 1, 0.62, 0.92, 0.32, (u) => 0.36 + (u - 0.6) * 0.3, 0.012); }
-  if (s.light === 'blade') { pair(D, 1, 0.56, 0.99, (u) => 0.655 + (u - 0.56) * 0.06, (u) => 0.72 + (u - 0.56) * 0.12, 0.01); pair(H, 1, 0.6, 0.985, (u) => 0.695 + (u - 0.56) * 0.1, (u) => 0.722 + (u - 0.56) * 0.115, 0.02); sideBox(H, s.F - 0.2, s.F, 0.73, 0.765, 0.012); face(D, 1, -0.68, 0.68, 0.34, (u) => 0.43 - u * u * 0.06, 0.012); pair(D, 1, 0.76, 0.93, 0.36, 0.5, 0.012, 4); }
-  if (s.light === 'dragon') { face(D, 1, -0.62, 0.62, 0.36, (u) => 0.56 - u * u * 0.18, 0.012); for (const y of [0.4, 0.455, 0.51]) face('chrome', 1, -0.62 + (y - 0.36) * 1.6, 0.62 - (y - 0.36) * 1.6, y, y + 0.014, 0.024); face('chrome', 1, -0.98, 0.98, 0.775, 0.8, 0.02, 20); pair(D, 1, 0.52, 0.985, 0.68, 0.77, 0.012); pair(H, 1, 0.55, 0.98, 0.735, 0.762, 0.022); pair(H, 1, 0.6, 0.72, 0.69, 0.715, 0.022, 3); pair(H, 1, 0.78, 0.9, 0.69, 0.715, 0.022, 3); }
-  if (s.light === 'split') { face(D, 1, -0.98, 0.98, 0.825, 0.875, 0.01, 20); face(H, 1, -0.97, 0.97, 0.842, 0.862, 0.02, 20); pair(D, 1, 0.66, 0.95, 0.58, 0.74, 0.012, 5); pair(H, 1, 0.71, 0.79, 0.62, 0.7, 0.024, 3); pair(H, 1, 0.83, 0.91, 0.62, 0.7, 0.024, 3); face(D, 1, -0.62, 0.62, 0.42, 0.56, 0.012); face('chrome', 1, -0.5, 0.5, 0.36, 0.39, 0.014); }
-  if (s.light === 'fang') { pair(D, 1, 0.48, 0.96, (u) => 0.45 + (u - 0.48) * 0.12, (u) => 0.53 + (u - 0.48) * 0.12, 0.012); pair(H, 1, 0.52, 0.95, (u) => 0.495 + (u - 0.48) * 0.12, (u) => 0.52 + (u - 0.48) * 0.12, 0.022); pair(H, 1, 0.9, 0.95, 0.34, 0.5, 0.022, 2); face(D, 1, -0.34, 0.34, 0.27, 0.4, 0.012); pair(D, 1, 0.44, 0.85, 0.28, 0.42, 0.012); face('trim', 1, -0.92, 0.92, 0.245, 0.27, 0.05, 20); }
-  if (s.light === 'line') { face(D, 1, -0.99, 0.99, bF - 0.13, bF - 0.045, 0.006, 12); face(H, 1, -0.985, 0.985, bF - 0.1, bF - 0.066, 0.014, 12); face(D, 1, -0.97, 0.97, sill, sill + 0.24, 0.016); pair(H, 1, 0.66, 0.86, 0.6, 0.635, 0.026, 3); }
-  if (s.light === 'round') { face(D, 1, -0.98, 0.98, 0.94, 1.23, 0.01); both((q) => { const p = endP(1, 0.76, 1.085); add('chrome', new THREE.TorusGeometry(0.155, 0.022, 8, 28), q * p[0], 1.085, p[2] + 0.03); add('vc', cyl(0.15, 0.15, 0.04, 24), q * p[0], 1.085, p[2] + 0.01, [Math.PI / 2, 0, 0], 0x20242c); add(H, new THREE.RingGeometry(0.092, 0.132, 28), q * p[0], 1.085, p[2] + 0.034); add(H, new THREE.CircleGeometry(0.05, 18), q * p[0], 1.085, p[2] + 0.034); }); for (let k = 0; k < 5; k++) face('chrome', 1, -0.55, 0.55, 0.975 + k * 0.05, 0.99 + k * 0.05, 0.03); face(D, 1, -1, 1, sill, 0.78, 0.09); face('chrome', 1, -0.4, 0.4, 0.53, 0.6, 0.105); pair(H, 1, 0.7, 0.84, 0.62, 0.66, 0.1, 3); }
-  if (s.light === 'oval') { face(D, 1, -0.95, 0.95, (u) => 0.7 + Math.pow(Math.abs(u), 6) * 0.05, (u) => 0.84 - Math.pow(Math.abs(u), 6) * 0.05, 0.01, 24); both((q) => { const p = endP(1, 0.73, 0.77), a = 0.52 * q; add(H, new THREE.TorusGeometry(0.082, 0.02, 8, 24), q * p[0], 0.77, p[2] + 0.02, [0, a, 0]); add('chrome', new THREE.SphereGeometry(0.055, 12, 8), q * p[0], 0.77, p[2], [0, a, 0]); }); face(D, 1, -0.55, 0.55, 0.38, (u) => 0.5 - u * u * 0.12, 0.012); }
-  if (s.tail === 'bar') { const y = bR - 0.16; face(D, -1, -0.99, 0.99, y - 0.06, y + 0.06, 0.008, 20); face(T, -1, -0.985, 0.985, y - 0.018, y + 0.022, 0.018, 20); pair(T, -1, 0.72, 0.97, y - 0.045, y - 0.03, 0.018, 4); sideBox(T, s.R, s.R + 0.16, y - 0.012, y + 0.022, 0.012); }
-  if (s.tail === 'wrap') { const y = bR - 0.17; pair(D, -1, 0.44, 0.995, (u) => y - 0.07 * sm((u - 0.44) * 4), y + 0.055, 0.008); pair(T, -1, 0.47, 0.99, y + 0.018, y + 0.042, 0.018); pair(T, -1, 0.66, 0.99, y - 0.052, y - 0.03, 0.018); pair(T, -1, 0.955, 0.99, y - 0.05, y + 0.04, 0.018, 2); sideBox(T, s.R, s.R + 0.24, y + 0.014, y + 0.04, 0.012); }
-  if (s.tail === 'knot') { const y = bR - 0.17; face(D, -1, -0.99, 0.99, y - 0.05, y + 0.055, 0.008, 20); face(T, -1, -0.985, 0.985, y + 0.025, y + 0.04, 0.018, 20); for (let k = 0; k < 4; k++) pair(T, -1, 0.56 + k * 0.11, 0.62 + k * 0.11, (u) => y - 0.04 + (u % 0.11) * 0.1, y + 0.015, 0.018, 2); face('chrome', -1, -0.9, 0.9, 0.42, 0.445, 0.02, 16); }
-  if (s.tail === 'line') { face(D, -1, -0.99, 0.99, bR - 0.16, bR - 0.05, 0.006); face(T, -1, -0.985, 0.985, bR - 0.125, bR - 0.085, 0.014); pair(D, -1, 0.0, 0.002, 0.7, bR - 0.18, 0.01, 1); face(D, -1, -1, 1, sill, sill + 0.24, 0.05); pair(D, -1, 0.83, 0.845, sill + 0.24, bR - 0.17, 0.01, 1); }
-  if (s.tail === 'ring') { both((q) => { for (const u of [0.5, 0.76]) { const p = endP(-1, u, 0.92); add(D, cyl(0.125, 0.125, 0.04, 24), q * p[0], 0.92, p[2] + 0.01, [Math.PI / 2, 0, 0]); add(T, new THREE.TorusGeometry(0.09, 0.02, 8, 24), q * p[0], 0.92, p[2] - 0.02); } }); face(T, -1, -0.38, 0.38, 0.925, 0.94, 0.012); face('trim', -1, -0.94, 0.94, 1.09, 1.11, 0.02, 16); }
-  if (s.tail === 'block') { pair(T, -1, 0.82, 0.95, 0.88, 1.14, 0.03, 2); pair(D, -1, 0.8, 0.97, 0.86, 1.16, 0.015, 2); face(D, -1, -1, 1, sill, 0.68, 0.1); }
-  if (s.tail === 'dots') { const y = bR - 0.2; face(D, -1, -0.95, 0.95, y - 0.08, y + 0.08, 0.008, 20); both((q) => { const p = endP(-1, 0.76, y); add(T, new THREE.TorusGeometry(0.062, 0.018, 8, 22), q * p[0], y, p[2] - 0.02, [0, 0.35 * q, 0]); }); }
-  // مصد خلفي داكن وناشر هواء، ولوحتان
-  if (!sharp && s.tail !== 'block') face(D, -1, -0.96, 0.96, sill, (u) => sill + 0.2 - Math.pow(Math.abs(u), 4) * 0.08, 0.02, 16);
-  if (s.diff) for (const x of [-0.6, -0.3, 0, 0.3, 0.6]) add(D, box(0.03, 0.16, 0.34), x, sill + 0.04, s.R - s.bowR * 0.4);
-  if (s.tail !== 'block') plate(-1, sill + (sharp ? 0.36 : 0.32));
-  // غطاء المقدمة: خطا الفصل وتقويسة
-  { const g = (u, w) => range(zf + 0.12, s.F - 0.12, 12).map((z) => { const v = u + (z - zf) * -0.03; return [topP(z, v, 0.005), topP(z, v + w, 0.005)]; }); if (!sharp) for (const q of [0.84, -0.862]) soup(D).grid(g(q, 0.022).map((r, i, a) => q < 0 ? mir(g(0.84, 0.022))[i] : a[i]), [0, 1, 0]); }
-  if (s.stripes) for (const u of [-0.3, 0.14]) { soup('trim').grid(range(zf + 0.1, s.F - 0.02, 12).map((z) => [0, 0.08, 0.16].map((q) => topP(z, u + q, 0.007))), [0, 1, 0]); if (!open) top(s.rr, s.rf - 0.02, 8, 'trim', 0.008, [u, u + 0.08, u + 0.16]); }
-  if (s.gold) { for (const u of [-0.045]) soup('trim').grid(range(zf + 0.2, s.F, 12).map((z) => [0, 0.045, 0.09].map((q) => topP(z, u + q, 0.007))), [0, 1, 0]); strip('trim', range(-1.05, 1.15, 14).map((z) => [z, mix(0.5, 0.36, (z + 1.05) / 2.2)]), 0.045, 0.014); }
+  const bF = belt(s.F), bR = belt(s.R), H = 'head', T = 'tail', D = 'dark', LENS = 'dark#14171d', RED = 'dark#4a0509';
+  // عدسة بروجكتر: حلقة كروم وزجاج داكن ونقطة ضوء
+  const proj = (e, u, y, r) => both((q) => { const p = endP(e, u, y, 0.016), o = endP(e, u, y, 0.05), ry = Math.atan2(q * (o[0] - p[0]), o[2] - p[2]), at = (d) => { const c = endP(e, u, y, d); return [q * c[0], c[1], c[2]]; }; add('chrome', new THREE.TorusGeometry(r, r * 0.16, 6, 20), ...at(0.018), [0, ry, 0]); add('dark', new THREE.SphereGeometry(r * 0.92, 12, 8), ...at(0.006), [0, ry, 0], 0x2a3340, [1, 1, 0.45]); add(H, new THREE.CircleGeometry(r * 0.42, 12), ...at(0.012 + r * 0.45), [0, ry, 0]); });
+  // شبك سفلي: فتحة داكنة بعوارض
+  const grille = (u, y0, y1, n, m = 'dark#2a2c31') => { face(D, 1, -u, u, y0, y1, 0.008, 14); const g = (q, a) => typeof q === 'function' ? q(a) : q; for (let k = 1; k <= n; k++) face(m, 1, -u * 0.96, u * 0.96, (a) => mix(g(y0, a), g(y1, a), k / (n + 1)) - 0.006, (a) => mix(g(y0, a), g(y1, a), k / (n + 1)) + 0.006, 0.02, 14); };
+  if (s.light === 'slash') { const a = (u) => 0.5 + (u - 0.5) * 0.18, b = (u) => 0.56 + (u - 0.5) * 0.3; pair(LENS, 1, 0.5, 1, a, b, 0.008, 14); sideBox(LENS, s.F - 0.3, s.F, (z) => mix(0.66, a(1), sm((z - s.F + 0.3) / 0.3)), b(1), 0.008); pair(H, 1, 0.52, 1, (u) => b(u) - 0.03, (u) => b(u) - 0.012, 0.016, 14); sideBox(H, s.F - 0.2, s.F, b(1) - 0.03, b(1) - 0.012, 0.014); proj(1, 0.74, 0.575, 0.03); proj(1, 0.87, 0.605, 0.03); grille(0.5, 0.29, (u) => 0.43 - u * u * 0.14, 3); pair(D, 1, 0.6, 0.94, 0.3, (u) => 0.4 + (u - 0.6) * 0.2, 0.01); }
+  if (s.light === 'blade') { const a = (u) => 0.62 + sm((u - 0.5) / 0.4) * -0.01, b = (u) => 0.665 + sm((u - 0.5) / 0.5) * 0.08; pair(LENS, 1, 0.5, 1, a, b, 0.008, 14); sideBox(LENS, s.F - 0.34, s.F, (z) => mix(0.73, 0.61, sm((z - s.F + 0.34) / 0.34)), (z) => mix(0.765, 0.745, (z - s.F + 0.34) / 0.34), 0.008); pair(H, 1, 0.52, 1, (u) => b(u) - 0.026, (u) => b(u) - 0.01, 0.016, 14); sideBox(H, s.F - 0.24, s.F, 0.728, 0.744, 0.014); proj(1, 0.72, 0.66, 0.032); proj(1, 0.84, 0.672, 0.034); grille(0.64, 0.32, (u) => 0.41 - u * u * 0.08, 2); pair(D, 1, 0.8, 0.94, 0.36, 0.52, 0.01, 4); }
+  if (s.light === 'dragon') { grille(0.62, 0.34, (u) => 0.54 - u * u * 0.16, 4, 'chrome'); face('chrome', 1, -1, 1, 0.8, 0.818, 0.014, 24); pair(LENS, 1, 0.46, 1, (u) => 0.72 - sm((u - 0.46) / 0.4) * 0.05, 0.798, 0.008, 14); sideBox(LENS, s.F - 0.3, s.F, (z) => mix(0.77, 0.67, sm((z - s.F + 0.3) / 0.3)), 0.798, 0.008); pair(H, 1, 0.48, 1, 0.776, 0.79, 0.016, 14); sideBox(H, s.F - 0.22, s.F, 0.776, 0.79, 0.014); pair(H, 1, 0.93, 0.965, 0.69, 0.78, 0.016, 2); proj(1, 0.66, 0.735, 0.03); proj(1, 0.79, 0.728, 0.032); pair(D, 1, 0.78, 0.95, 0.38, 0.5, 0.01, 4); }
+  if (s.light === 'split') { face(LENS, 1, -1, 1, 0.8, 0.87, 0.006, 20); face(H, 1, -1, 1, 0.836, 0.852, 0.014, 20); sideBox(LENS, s.F - 0.24, s.F, 0.8, 0.87, 0.006); sideBox(H, s.F - 0.18, s.F, 0.836, 0.852, 0.013); pair(LENS, 1, 0.62, 0.96, 0.55, 0.74, 0.01, 8); proj(1, 0.71, 0.65, 0.05); proj(1, 0.85, 0.65, 0.05); grille(0.58, 0.4, 0.56, 4); face('chrome', 1, -0.55, 0.55, 0.365, 0.385, 0.014); }
+  if (s.light === 'fang') { const a = (u) => 0.42 + (u - 0.42) * 0.14, b = (u) => 0.49 + (u - 0.42) * 0.17; pair(LENS, 1, 0.42, 1, a, b, 0.008, 14); pair(H, 1, 0.45, 0.99, (u) => b(u) - 0.026, (u) => b(u) - 0.01, 0.016, 14); pair(H, 1, 0.93, 0.965, 0.32, 0.5, 0.016, 2); proj(1, 0.66, 0.485, 0.028); proj(1, 0.78, 0.503, 0.028); grille(0.36, 0.26, 0.39, 3); pair(D, 1, 0.46, 0.88, 0.27, 0.4, 0.01); face('trim', 1, -0.96, 0.96, 0.24, 0.255, 0.05, 20); }
+  if (s.light === 'line') { face(D, 1, -0.99, 0.99, bF - 0.13, bF - 0.045, 0.006, 12); face(H, 1, -0.985, 0.985, bF - 0.1, bF - 0.07, 0.014, 12); face('dark#16171a', 1, -0.97, 0.97, sill, sill + 0.24, 0.016); pair(LENS, 1, 0.6, 0.9, 0.58, 0.655, 0.022, 3); proj(1, 0.68, 0.617, 0.028); proj(1, 0.8, 0.617, 0.028); }
+  if (s.light === 'round') { face(D, 1, -0.97, 0.97, 0.93, 1.24, 0.008); both((q) => { const p = endP(1, 0.76, 1.085, 0.02); add('chrome', new THREE.TorusGeometry(0.15, 0.02, 8, 30), q * p[0], 1.085, p[2] + 0.01); add('dark', new THREE.SphereGeometry(0.146, 20, 10), q * p[0], 1.085, p[2] - 0.02, null, 0x2a3038, [1, 1, 0.35]); add(H, new THREE.RingGeometry(0.108, 0.126, 30), q * p[0], 1.085, p[2] + 0.026); add('chrome', new THREE.TorusGeometry(0.056, 0.01, 6, 20), q * p[0], 1.085, p[2] + 0.034); add(H, new THREE.CircleGeometry(0.03, 14), q * p[0], 1.085, p[2] + 0.04); }); for (let k = 0; k < 3; k++) face('chrome', 1, -0.56, 0.56, 0.975 + k * 0.085, 1.0 + k * 0.085, 0.03); face('dark#16171a', 1, -1, 1, sill, 0.78, 0.085); face('chrome', 1, -0.4, 0.4, 0.5, 0.56, 0.1); pair(LENS, 1, 0.66, 0.86, 0.59, 0.69, 0.092, 3); proj(1, 0.76, 0.64, 0.036); }
+  if (s.light === 'oval') { face(LENS, 1, -0.97, 0.97, (u) => 0.7 + Math.pow(Math.abs(u), 6) * 0.05, (u) => 0.83 - Math.pow(Math.abs(u), 6) * 0.05, 0.008, 24); both((q) => { const p = endP(1, 0.74, 0.765, 0.016), o = endP(1, 0.74, 0.765, 0.05), ry = Math.atan2(q * (o[0] - p[0]), o[2] - p[2]); add(H, new THREE.TorusGeometry(0.064, 0.012, 8, 26), q * p[0], 0.765, p[2], [0, ry, 0]); }); proj(1, 0.74, 0.765, 0.034); grille(0.55, 0.36, (u) => 0.48 - u * u * 0.12, 2); }
+  if (s.tail === 'bar') { const y = bR - 0.16; face(RED, -1, -1, 1, y - 0.055, y + 0.05, 0.008, 20); face(T, -1, -1, 1, y + 0.005, y + 0.026, 0.016, 20); pair(T, -1, 0.7, 1, y - 0.036, y - 0.024, 0.016, 6); sideBox(RED, s.R, s.R + 0.24, y - 0.055, y + 0.05, 0.008); sideBox(T, s.R, s.R + 0.2, y + 0.005, y + 0.026, 0.014); }
+  if (s.tail === 'wrap') { const y = bR - 0.17, l = (u) => y - 0.085 * sm((u - 0.42) * 3); pair(RED, -1, 0.42, 1, l, y + 0.055, 0.008, 14); sideBox(RED, s.R, s.R + 0.32, (z) => mix(y - 0.085, y + 0.03, sm((z - s.R) / 0.32)), y + 0.055, 0.008); pair(T, -1, 0.45, 1, y + 0.028, y + 0.044, 0.016, 14); sideBox(T, s.R, s.R + 0.25, y + 0.028, y + 0.044, 0.014); pair(T, -1, 0.64, 0.98, y - 0.06, y - 0.046, 0.016, 10); pair(T, -1, 0.95, 0.98, y - 0.06, y + 0.04, 0.016, 2); pair('dark#d8d8d8', -1, 0.5, 0.62, y - 0.026, y + 0.012, 0.014, 3); }
+  if (s.tail === 'knot') { const y = bR - 0.17; face(RED, -1, -1, 1, y - 0.055, y + 0.055, 0.008, 20); sideBox(RED, s.R, s.R + 0.22, y - 0.055, y + 0.055, 0.008); face(T, -1, -1, 1, y + 0.03, y + 0.044, 0.016, 20); sideBox(T, s.R, s.R + 0.18, y + 0.03, y + 0.044, 0.014); for (let k = 0; k < 4; k++) pair(T, -1, 0.56 + k * 0.1, 0.61 + k * 0.1, y - 0.036, y + 0.012, 0.016, 2); face('chrome', -1, -0.92, 0.92, 0.415, 0.435, 0.014, 16); }
+  if (s.tail === 'line') { face(D, -1, -0.99, 0.99, bR - 0.16, bR - 0.05, 0.006); face(T, -1, -0.985, 0.985, bR - 0.12, bR - 0.088, 0.014); face('dark#16171a', -1, -1, 1, sill, sill + 0.24, 0.05); pair(D, -1, 0.83, 0.842, sill + 0.24, bR - 0.17, 0.008, 1); face(D, -1, -0.84, 0.84, bR - 0.19, bR - 0.178, 0.008, 2); }
+  if (s.tail === 'ring') { both((q) => { for (const u of [0.5, 0.76]) { const p = endP(-1, u, 0.92, 0.01); add('dark', cyl(0.115, 0.115, 0.03, 26), q * p[0], 0.92, p[2], [Math.PI / 2, 0, 0], 0x4a0509); add('chrome', new THREE.TorusGeometry(0.117, 0.01, 6, 28), q * p[0], 0.92, p[2] - 0.014); add(T, new THREE.TorusGeometry(0.084, 0.012, 8, 26), q * p[0], 0.92, p[2] - 0.018); add(T, new THREE.CircleGeometry(0.02, 12), q * p[0], 0.92, p[2] - 0.022, [0, Math.PI, 0]); } }); face(T, -1, -0.38, 0.38, 0.925, 0.937, 0.012); face('trim', -1, -0.94, 0.94, 1.09, 1.105, 0.02, 16); }
+  if (s.tail === 'block') { pair(RED, -1, 0.83, 0.95, 0.88, 1.16, 0.02, 2); pair(T, -1, 0.85, 0.93, 1.03, 1.13, 0.03, 2); pair('dark#c86a10', -1, 0.85, 0.93, 0.97, 1.015, 0.03, 2); pair('dark#d8d8d8', -1, 0.85, 0.93, 0.91, 0.955, 0.03, 2); face('dark#16171a', -1, -1, 1, sill, 0.68, 0.085); }
+  if (s.tail === 'dots') { const y = bR - 0.2; face(LENS, -1, -0.97, 0.97, y - 0.075, y + 0.075, 0.008, 20); both((q) => { const p = endP(-1, 0.76, y, 0.012), o = endP(-1, 0.76, y, 0.05), ry = Math.atan2(q * (o[0] - p[0]), o[2] - p[2]); add('dark', new THREE.CircleGeometry(0.058, 20), q * p[0], y, p[2], [0, ry, 0], 0x4a0509); add(T, new THREE.TorusGeometry(0.052, 0.01, 8, 24), q * p[0], y, p[2], [0, ry, 0]); }); }
+  // مصد خلفي داكن وناشر هواء وعاكسان ولوحتان
+  if (!sharp && !boxy) { face('dark#121316', -1, -0.97, 0.97, sill, (u) => sill + 0.19 - Math.pow(Math.abs(u), 4) * 0.09, 0.014, 16); pair(RED, -1, 0.68, 0.86, sill + 0.215, sill + 0.24, 0.012, 4); for (const x of s.diff ? [-0.6, -0.3, 0, 0.3, 0.6] : [-0.35, 0.35]) add('dark', box(0.028, 0.13, 0.3), x, sill + 0.05, s.R - s.bowR * 0.55); }
+  const plate = (e, y, o) => { const p = endP(e, 0, y, o); add('dark', rbox(0.6, 0.17, 0.03, 0.012), 0, y, p[2]); add('plate', new THREE.PlaneGeometry(0.56, 0.135), 0, y, p[2] + e * 0.017, [0, e > 0 ? 0 : Math.PI, 0]); };
+  plate(-1, boxy ? 0.8 : sill + 0.33, 0.012); if (boxy || kind === 'pearl') plate(1, boxy ? 0.66 : 0.6, boxy ? 0.09 : 0.012);
+  if (s.stripes) for (const u of [-0.3, 0.14]) { soup('trim').grid(range(zf + 0.02, s.F - 0.02, 14).map((z) => [0, 0.08, 0.16].map((q) => topP(z, u + q, 0.004))), [0, 1, 0]); if (!open) top(s.rr, s.rf - 0.02, 8, 'trim', 0.008, [u, u + 0.08, u + 0.16]); }
+  if (s.gold) { soup('trim').grid(range(zf + 0.2, s.F, 14).map((z) => [-0.03, 0, 0.03].map((q) => topP(z, q, 0.004))), [0, 1, 0]); strip('trim', range(-1.05, 1.15, 14).map((z) => [z, mix(0.46, 0.34, (z + 1.05) / 2.2)]), 0.03, 0.01); }
   // فتحات هواء جانبية للسيارات الرياضية
-  if (s.scoop) sideBox(D, -1.16, -0.78, (z) => 0.5 + (z + 1.16) * 0.3, (z) => 0.92 - (z + 1.16) * 0.55, 0.012);
+  if (s.scoop) sideBox(D, -1.2, -0.84, (z) => 0.5 + (z + 1.2) * 0.3, (z) => 0.92 - (z + 1.2) * 0.55, 0.008);
   // الأجنحة
-  if (s.wing) { const y = belt(-2.3) + (s.wing > 1 ? 0.42 : 0.2), w = s.wing > 1 ? 2.5 : 2.1; add(s.wing > 1 ? 'trim' : D, rbox(w, 0.06, 0.4, 0.028), 0, y, -2.5, [0.14, 0, 0]); both((q) => { add(D, box(0.05, y - belt(-2.3) + 0.1, 0.22), q * 0.62, (y + belt(-2.3)) / 2, -2.42, [0.2, 0, 0]); if (s.wing > 1) add('paint', rbox(0.05, 0.24, 0.5, 0.02), q * w / 2, y - 0.02, -2.5); }); }
-  if (s.lip) add(D, rbox(1.9, 0.035, 0.16, 0.015), 0, bR + 0.045, s.R - 0.02, [0.2, 0, 0]);
-  if (s.roofWing && !open) { const p = cabP(s.rr - 0.22, 1); add('paint', rbox(p[0] * 1.9, 0.05, 0.42, 0.022), 0, p[1] + 0.16, s.rr - 0.28, [-0.06, 0, 0]); }
-  // المرايا
-  both((q) => { const z = s.side[1] - 0.2, b = belt(z), x = cb(z); add('paint', sharp || kind === 'rider' ? rbox(0.26, 0.19, 0.12, 0.03) : new THREE.SphereGeometry(0.12, 14, 10), q * (x + 0.17), b + 0.13, z, null, 0, sharp || kind === 'rider' ? null : [1.15, 0.72, 0.75]); add(D, box(0.18, 0.035, 0.06), q * (x + 0.03), b + 0.045, z); });
+  if (s.wing) { const z = s.R + 0.06, y = belt(z) + (s.wing > 1 ? 0.4 : 0.18), w = s.wing > 1 ? 2.5 : 2.1, foil = side([[-0.2, 0.03], [-0.12, 0.045], [0.08, 0.03], [0.2, 0], [0.05, -0.012], [-0.12, 0.01]], w); add(s.wing > 1 ? 'trim' : 'dark', foil, 0, y, z - 0.02, [0.1, 0, 0]); both((q) => { add('dark', box(0.035, y - belt(z) + 0.04, 0.2), q * 0.62, (y + belt(z)) / 2, z + 0.02, [0.2, 0, 0]); if (s.wing > 1) add('paint', rbox(0.04, 0.22, 0.48, 0.015), q * w / 2, y, z - 0.02); }); }
+  if (s.lip) SK.grid(range(0, 1, 3).map((t) => NU.filter((u) => Math.abs(u) < 0.93).map((u) => { const p = topP(s.R + 0.16 * (1 - t), u); return [p[0], p[1] + 0.05 * t * t * (1 - Math.pow(Math.abs(u), 6)), p[2] - 0.03 * t]; })), [0, 1, 0]);
+  if (s.roofWing && !open) { const p = cabP(s.rr - 0.22, 1); add('paint', rbox(p[0] * 1.88, 0.045, 0.44, 0.02), 0, p[1] + 0.15, s.rr - 0.26, [-0.06, 0, 0]); add('dark', rbox(0.34, 0.02, 0.03, 0.008), 0, p[1] + 0.135, s.rr - 0.485, null, 0x7a0a10); }
+  // المرايا: غطاء بلون السيارة وقاعدة سوداء وزجاج عاكس
+  both((q) => { const z = s.side[1] - 0.24, b = belt(z), x = cb(z), sq = sharp || boxy; add('paint', sq ? rbox(0.24, 0.17, 0.12, 0.03) : new THREE.SphereGeometry(0.11, 16, 10), q * (x + 0.17), b + 0.125, z, [0, q * 0.12, 0], 0, sq ? null : [1.15, 0.66, 0.72]); add('dark', sq ? box(0.2, 0.03, 0.1) : new THREE.SphereGeometry(0.105, 14, 8, 0, 6.3, 1.7, 1.45), q * (x + 0.17), b + (sq ? 0.035 : 0.115), z, null, 0, sq ? null : [1.15, 0.72, 0.74]); add('chrome', new THREE.CircleGeometry(0.085, 16), q * (x + 0.17), b + 0.125, z - (sq ? 0.063 : 0.068), [0, Math.PI, 0], 0, [1.1, sq ? 0.8 : 0.62, 1]); add('dark', box(0.16, 0.026, 0.05), q * (x + 0.03), b + 0.05, z, [0, 0, q * 0.3]); });
   // إضافات سيارة البر: حامل سقف، عجلة احتياطية، شبك
-  if (s.rack && !open) { both((q) => { add(D, cyl(0.03, 0.03, 2.5, 8), q * 0.98, 2.44, -0.95, [Math.PI / 2, 0, 0]); for (const z of [-2.0, -0.95, 0.1]) add(D, box(0.05, 0.14, 0.05), q * 0.98, 2.37, z); }); for (const z of [-1.9, -1.3, -0.7, -0.1]) add(D, cyl(0.022, 0.022, 1.96, 6), 0, 2.44, z, [0, 0, Math.PI / 2]); }
-  if (s.spare) { add('vc', cyl(0.46, 0.46, 0.2, 26), 0, 1.16, s.R - 0.16, [Math.PI / 2, 0, 0], 0x15161a); add('paint', cyl(0.39, 0.42, 0.05, 26), 0, 1.16, s.R - 0.28, [-Math.PI / 2, 0, 0]); add('chrome', new THREE.TorusGeometry(0.42, 0.016, 6, 30), 0, 1.16, s.R - 0.265); add(D, rbox(0.3, 0.035, 0.1, 0.015), 0, 2.32, s.R + 0.02); both((q) => add(D, box(0.16, 0.05, 2.3), q * (W + 0.05), sill - 0.02, 0.05)); }
-  if (!open && !sharp && kind !== 'rider') add(D, new THREE.ConeGeometry(0.05, 0.16, 8), 0, roof(s.rr) + rc + 0.05, s.rr + 0.1, [-0.5, 0, 0], 0, [0.5, 1, 1.6]); // هوائي زعنفة
+  if (s.rack && !open) { both((q) => { add('dark', cyl(0.026, 0.026, 2.6, 8), q * 0.98, 2.44, -1.0, [Math.PI / 2, 0, 0]); for (const z of [-2.1, -1.0, 0.1]) add('dark', box(0.05, 0.14, 0.05), q * 0.98, 2.37, z); }); for (const z of [-1.95, -1.3, -0.7, -0.1]) add('dark', cyl(0.018, 0.018, 1.96, 6), 0, 2.44, z, [0, 0, Math.PI / 2]); }
+  if (s.spare) { add('dark', cyl(0.45, 0.45, 0.2, 28), 0, 1.24, s.R - 0.15, [Math.PI / 2, 0, 0], 0x1a1b1e); add('paint', cyl(0.36, 0.41, 0.05, 28), 0, 1.24, s.R - 0.27, [-Math.PI / 2, 0, 0]); add('chrome', new THREE.TorusGeometry(0.415, 0.012, 6, 32), 0, 1.24, s.R - 0.255); add('dark', rbox(0.3, 0.03, 0.1, 0.012), 0, 2.32, s.R + 0.02); both((q) => add('dark', box(0.16, 0.05, 2.4), q * (W + 0.05), sill - 0.02, 0.05)); }
+  if (!open && !sharp && !boxy) add('dark', new THREE.ConeGeometry(0.05, 0.13, 8), 0, roof(s.rr) + rc + 0.045, s.rr + 0.1, [-0.6, 0, 0], 0, [0.45, 1, 1.7]); // هوائي زعنفة
   // ملاقط المكابح
-  for (const i of [0, 1]) both((q) => add('trim', rbox(0.1, 0.2, 0.1, 0.03), q * (W - 0.2), s.r[i] + 0.12, s.wz[i] - 0.17, [0.75, 0, 0]));
-  // فتحتا الدفع (تتوهجان مع السرعة الإضافية)
-  both((q) => { const p = endP(-1, 0.36, sill + 0.1); add('chrome', new THREE.TorusGeometry(0.095, 0.016, 6, 20), q * p[0], sill + 0.1, p[2] - 0.035, null, 0, [1.3, 0.75, 1]); add('glow', new THREE.CircleGeometry(0.09, 18), q * p[0], sill + 0.1, p[2] - 0.034, [0, Math.PI, 0], 0, [1.3, 0.75, 1]); });
+  for (const i of [0, 1]) both((q) => add('trim', rbox(0.08, 0.2, 0.09, 0.025), q * (wx[i] + 0.045), s.r[i] + 0.11, s.wz[i] - 0.18, [0.75, 0, 0]));
+  // فتحتا دفع نحيفتان في ناشر الهواء (تتوهجان مع السرعة الإضافية)
+  pair('glow', -1, 0.24, 0.42, sill + 0.075, sill + 0.115, sharp || boxy ? 0.1 : 0.02, 3);
 
   // ---- المقصورة الداخلية ----
-  const fl = 0.52, sy = s.seat - 0.34, IN = 0x17181d, SE = s.gold ? 0x7a1e22 : s.chrome ? 0xb9a488 : kind === 'bee' ? 0xc9c3b6 : 0x2b2d34, v = (g, c, ...a) => add('vc', g, a[0], a[1], a[2], a[3], c);
-  const z0 = open ? -0.95 : Math.max(-1.95, zr + 0.35), z1 = zf - 0.3, iw = cb(0) - 0.12, il = z1 - z0, zc = (z0 + z1) / 2;
+  const fl = 0.5, sy = s.seat - 0.36, IN = 0x17181b, SE = s.gold ? 0x7a1e22 : s.chrome ? 0xa38f76 : kind === 'bee' ? 0xb0aa9e : 0x26272b, v = (g, c, ...a) => add('vc', g, a[0], a[1], a[2], a[3], c);
+  const z0 = open ? -0.95 : Math.max(-2.05, zr + 0.35), z1 = zf - 0.3, iw = cb(0) - 0.12, il = z1 - z0, zc = (z0 + z1) / 2;
   v(box(iw * 2, 0.04, il), IN, 0, fl, zc);
   both((q) => { v(box(0.1, belt(0) - fl + 0.02, il), IN, q * iw, (belt(0) + fl) / 2, zc); });
   v(box(iw * 2, belt(z0) - fl, 0.08), IN, 0, (belt(z0) + fl) / 2, z0);
-  v(rbox(iw * 1.98, 0.3, 0.62, 0.1), 0x202228, 0, belt(zf) - 0.17, zf - 0.34); // لوحة القيادة
-  v(rbox(0.62, 0.34, 0.035, 0.015), 0x0b0d12, 0, belt(zf) + 0.06, zf - 0.68, [-0.18, 0, 0]); add('screen', new THREE.PlaneGeometry(0.56, 0.29), 0, belt(zf) + 0.063, zf - 0.7, [0.18, Math.PI, 0]);
-  const chair = (x, z, w = 0.56) => { v(rbox(w, 0.17, 0.6, 0.07), SE, x, fl + 0.17, z + 0.2); v(rbox(w, 0.78, 0.17, 0.07), SE, x, sy + 0.24, z - 0.18, [-0.2, 0, 0]); v(rbox(w * 0.5, 0.2, 0.12, 0.05), SE, x, sy + 0.68, z - 0.27, [-0.2, 0, 0]); };
-  const sz = s.rf - 0.55; chair(0.46, sz); chair(-0.46, sz); if (!open && !two && !s.bed) chair(0, sz - 1.15, 1.5);
-  v(rbox(0.22, 0.24, 1.1, 0.05), 0x202228, 0, fl + 0.16, sz + 0.25);
-  { const wh = new THREE.TorusGeometry(0.17, 0.024, 8, 22); v(wh, 0x0d0e11, 0.46, sy + 0.26, sz + 0.62, [-0.42, 0, 0]); v(box(0.3, 0.05, 0.03), 0x0d0e11, 0.46, sy + 0.26, sz + 0.62, [-0.42, 0, 0]); v(cyl(0.025, 0.03, 0.4, 8), 0x0d0e11, 0.46, sy + 0.2, sz + 0.8, [1.2, 0, 0]); }
+  v(rbox(iw * 1.98, 0.26, 0.66, 0.1), 0x1c1d20, 0, belt(zf) - 0.17, zf - 0.36); // لوحة القيادة
+  v(rbox(0.5, 0.29, 0.03, 0.012), 0x0b0c0f, 0, belt(zf) + 0.03, zf - 0.72, [-0.18, 0, 0]); add('screen', new THREE.PlaneGeometry(0.46, 0.25), 0, belt(zf) + 0.032, zf - 0.738, [0.18, Math.PI, 0]);
+  const chair = (x, z, w = 0.56) => { v(rbox(w, 0.17, 0.6, 0.07), SE, x, fl + 0.17, z + 0.2); v(rbox(w, 0.74, 0.17, 0.07), SE, x, sy + 0.24, z - 0.18, [-0.2, 0, 0]); v(rbox(w * 0.46, 0.17, 0.11, 0.05), SE, x, sy + 0.65, z - 0.26, [-0.2, 0, 0]); };
+  const sz = s.rf - 0.55; chair(0.46, sz); chair(-0.46, sz); if (!open && !two && !s.bed) chair(0, sz - 1.2, 1.5);
+  v(rbox(0.22, 0.24, 1.1, 0.05), 0x1c1d20, 0, fl + 0.16, sz + 0.25);
+  { const wh = new THREE.TorusGeometry(0.17, 0.022, 8, 22); v(wh, 0x0d0e11, 0.46, sy + 0.24, sz + 0.62, [-0.42, 0, 0]); v(box(0.3, 0.05, 0.03), 0x0d0e11, 0.46, sy + 0.24, sz + 0.62, [-0.42, 0, 0]); v(cyl(0.025, 0.03, 0.4, 8), 0x0d0e11, 0.46, sy + 0.18, sz + 0.8, [1.2, 0, 0]); }
 
   // ---- الناتج: شكل واحد لكل مادة ----
+  // تظليل مخبوز للطلاء: أغمق قرب الأرض وحول العجلات وتحت الحواف
+  const shade = (p, ny) => { let a = 0.5 + 0.5 * sm((p[1] - sill + 0.05) / 0.5); s.wz.forEach((c, i) => { const d = Math.hypot(p[2] - c, p[1] - s.r[i]) - AR[i]; if (Math.abs(p[0]) > 0.8) a *= 0.62 + 0.38 * sm(d / 0.16); }); return a * (ny < 0 ? 1 + 0.45 * ny : 1); };
   const deg = s.deg || 48, out = {};
-  if (S.vc_plate) { (L.vc = L.vc || []).push({ g: S.vc_plate.geo(20), c: 0xe9e9e4 }); delete S.vc_plate; }
-  for (const m in S) if (S[m].t.length) (L[m] = L[m] || []).push({ g: S[m].geo(m === 'paint' || m === 'glass' || m === 'tint' || m === 'dark' ? deg : 40) });
-  for (const m in L) out[m] = merge(L[m], m === 'vc');
-  return { geos: out, spec: s, seat: [0.46, sy, sz], fit: s.fit || 1, rear: s.R - s.bowR, wheels: [[-1, 0], [1, 0], [-1, 1], [1, 1]].map(([q, i]) => ({ x: q * (W - 0.2 - (s.tF > 0.07 && !i ? 0.06 : 0)), z: s.wz[i], r: s.r[i] })), style: s.wheel };
+  for (const k in S) if (S[k].t.length) { const [m, c] = k.split('#'); (L[m] = L[m] || []).push({ g: S[k].geo(m === 'paint' || m === 'glass' || m === 'tint' || m === 'dark' ? deg : 40, m === 'paint' ? shade : null), c: c ? parseInt(c, 16) : m === 'dark' ? GB : undefined }); }
+  for (const m in L) out[m] = merge(L[m], m === 'vc' || m === 'dark' || m === 'paint', m === 'plate');
+  return { geos: out, spec: s, seat: [0.46, sy, sz], fit: s.fit || 1, rear: s.R - s.bowR, wheels: [[-1, 0], [1, 0], [-1, 1], [1, 1]].map(([q, i]) => ({ x: q * wx[i], z: s.wz[i], r: s.r[i] })), style: s.wheel };
 }
+// مقطع جانبي (ع، ص) يُمدّ بالعرض
+function side(pts, w) { const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map((p) => new THREE.Vector2(p[0], p[1]))), { depth: w, bevelEnabled: false }); g.translate(0, 0, -w / 2); g.rotateY(-Math.PI / 2); return g; }
 const CACHE = {};
-export const carModel = (kind, open) => { const k = kind + (open ? '+' : ''); return CACHE[k] || (CACHE[k] = build(kind, open)); };
+export const carModel = (kind, open, lite) => { const k = kind + (open ? '+' : '') + (lite ? '-' : ''); return CACHE[k] || (CACHE[k] = build(kind, open, lite)); };
 
 // ---------- العجلات (نصف قطرها ١ وتُكبّر حسب السيارة) ----------
 const WH = {};
-export function wheelModel(style) {
-  if (WH[style]) return WH[style];
-  const lathe = (p, n = 26) => { const g = new THREE.LatheGeometry(p.map((q) => new THREE.Vector2(q[0], q[1])), n); g.rotateZ(-Math.PI / 2); return g; };
-  const off = style === 'star' || style === 'steel', RR = off ? 0.66 : 0.74, tire = lathe([[RR - 0.03, -0.32], [RR + 0.03, -0.36], [0.9, -0.36], [0.97, -0.31], [1, -0.2], [1, -0.1], [0.975, -0.09], [0.975, -0.06], [1, -0.05], [1, 0.05], [0.975, 0.06], [0.975, 0.09], [1, 0.1], [1, 0.2], [0.97, 0.31], [0.9, 0.36], [RR + 0.03, 0.36], [RR - 0.03, 0.32]]);
-  if (off) { const a = tire.attributes.position; for (let i = 0; i < a.count; i++) { const y = a.getY(i), z = a.getZ(i); if (Math.hypot(y, z) > 0.96 && Math.floor(i / 18) % 2 === 1) { a.setY(i, y * 0.965); a.setZ(i, z * 0.965); } } tire.computeVertexNormals(); }
-  const SIL = style === 'gold' ? 0xe2a92e : style === 'steel' ? 0x3a3d44 : style === 'blade' ? 0x2c2e34 : 0xc6cad1, DK = 0x1a1b1f, L = [], add = (g, c, x = 0, y = 0, z = 0, r) => { const o = new THREE.Object3D(); o.position.set(x, y, z); if (r) o.rotation.set(...r); o.updateMatrix(); L.push({ g, m: o.matrix.clone(), c }); };
-  add(lathe([[RR - 0.05, 0.3], [RR - 0.09, 0.1], [RR - 0.1, -0.3], [0, -0.3]]), DK); // جوف الجنط
-  add(lathe([[RR - 0.07, 0.27], [RR - 0.04, 0.345], [RR + 0.005, 0.35], [RR + 0.01, 0.3]]), SIL); // الحافة
-  add(cyl(RR - 0.2, RR - 0.2, 0.05, 28), 0x8b8f96, 0.02, 0, 0, [0, 0, Math.PI / 2]); // قرص المكابح
-  const spoke = (a, w0, w1, x0, x1, c, d = 0.07) => { const R = RR - 0.05, g = box(d, R - 0.1, 1), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const out = p.getY(i) > 0; p.setZ(i, p.getZ(i) * (out ? w1 : w0)); p.setX(i, p.getX(i) + (out ? x1 : x0)); } g.computeVertexNormals(); g.translate(0, (R + 0.1) / 2, 0); g.rotateX(a); add(g, c); };
+export function wheelModel(style, lite) {
+  const key = style + (lite ? '-' : ''); if (WH[key]) return WH[key];
+  const lathe = (p, n = lite ? 18 : 30) => { const g = new THREE.LatheGeometry(p.map((q) => new THREE.Vector2(q[0], q[1])), n); g.rotateZ(-Math.PI / 2); return g; };
+  const off = style === 'star' || style === 'steel', RR = off ? 0.69 : 0.77, P = [[RR - 0.03, -0.32], [RR + 0.03, -0.37], [RR + 0.1, -0.385], [0.93, -0.36], [0.985, -0.31], [1, -0.2], [1, -0.08], [0.98, -0.07], [0.98, 0.07], [1, 0.08], [1, 0.2], [0.985, 0.31], [0.93, 0.36], [RR + 0.1, 0.385], [RR + 0.03, 0.37], [RR - 0.03, 0.32]], tire = lathe(P);
+  if (off) { const a = tire.attributes.position; for (let i = 0; i < a.count; i++) { const y = a.getY(i), z = a.getZ(i); if (Math.hypot(y, z) > 0.96 && Math.floor(i / P.length) % 2) { a.setY(i, y * 0.97); a.setZ(i, z * 0.97); } } tire.computeVertexNormals(); }
+  const SIL = style === 'gold' ? 0xc9952a : style === 'steel' ? 0x33363c : style === 'blade' ? 0x26282d : 0xb4b9c2, DK = 0x0e0f11, L = [], add = (g, c, x = 0, y = 0, z = 0, r) => { const o = new THREE.Object3D(); o.position.set(x, y, z); if (r) o.rotation.set(...r); o.updateMatrix(); L.push({ g, m: o.matrix.clone(), c }); };
+  add(lathe([[RR - 0.045, 0.31], [RR - 0.075, 0.12], [RR - 0.09, -0.3], [0, -0.3]]), DK); // جوف الجنط
+  add(lathe([[RR - 0.05, 0.3], [RR - 0.035, 0.35], [RR - 0.005, 0.362], [RR + 0.012, 0.34]]), style === 'blade' ? 0x8d929b : SIL); // الحافة
+  add(cyl(RR - 0.17, RR - 0.17, 0.05, 30), 0x6e7279, -0.02, 0, 0, [0, 0, Math.PI / 2]); add(cyl(0.3, 0.3, 0.08, 20), 0x303237, 0, 0, 0, [0, 0, Math.PI / 2]); // قرص المكابح
+  // شعاع مقعّر بحافة وسطى تلمع: عرضه عند المركز w0 وعند الطرف w1، وtw التفافه
+  const spoke = (a, w0, w1, c, tw = 0, x0 = 0.2, dep = 0.09) => {
+    const S = new Soup(), J = lite ? 3 : 6, R0 = 0.1, R1 = RR - 0.04, rows = range(0, 1, J).map((t) => { const r = mix(R0, R1, t), w = mix(w0, w1, t * t), th = a + tw * t * t, x = x0 - 0.05 * Math.sin(Math.PI * t) + (0.33 - x0) * t * t, at = (k, dx) => [x + dx, Math.cos(th) * r - Math.sin(th) * k, Math.sin(th) * r + Math.cos(th) * k]; return [at(-w * 0.5, -dep), at(-w * 0.5, -0.012), at(-w * 0.22, 0.004), at(w * 0.22, 0.004), at(w * 0.5, -0.012), at(w * 0.5, -dep)]; });
+    S.grid(rows, [1, 0, 0]); add(S.geo(30), c);
+  };
   const N = Math.PI * 2;
-  if (style === 'aero') { for (let k = 0; k < 5; k++) { spoke(k / 5 * N, 0.2, 0.5, 0.25, 0.31, SIL, 0.05); spoke((k + 0.5) / 5 * N, 0.1, 0.24, 0.2, 0.25, DK, 0.05); } } else if (style === 'star') { for (let k = 0; k < 6; k++) { spoke(k / 6 * N - 0.13, 0.07, 0.08, 0.24, 0.3, SIL); spoke(k / 6 * N + 0.13, 0.07, 0.08, 0.24, 0.3, SIL); } } else if (style === 'multi') { for (let k = 0; k < 16; k++) spoke(k / 16 * N, 0.045, 0.075, 0.24, 0.31, k % 2 ? 0x9a9ea6 : SIL); } else if (style === 'steel') { for (let k = 0; k < 7; k++) spoke(k / 7 * N, 0.2, 0.34, 0.27, 0.27, k % 7 ? SIL : 0x474b53, 0.06); add(lathe([[0, 0.31], [0.24, 0.31], [0.27, 0.27]], 7), 0x23252a); } else { for (let k = 0; k < 5; k++) { spoke(k / 5 * N - 0.1, 0.08, 0.06, 0.2, 0.31, SIL); spoke(k / 5 * N + 0.1, 0.08, 0.06, 0.2, 0.31, SIL); } }
-  add(cyl(0.11, 0.13, 0.12, 16), SIL, 0.25, 0, 0, [0, 0, -Math.PI / 2]);
-  return (WH[style] = { tire: merge([{ g: tire }]), rim: merge(L, true) });
+  if (style === 'aero') { for (let k = 0; k < 10; k++) spoke(k / 10 * N, 0.07, 0.26, k % 2 ? DK : SIL, 0.38); } else if (style === 'star') { for (let k = 0; k < 6; k++) for (const q of [-0.13, 0.13]) spoke(k / 6 * N + q * 0.6, 0.075, 0.09, SIL, q * 1.2); } else if (style === 'multi') { for (let k = 0; k < 18; k++) spoke(k / 18 * N, 0.04, 0.07, k % 3 ? SIL : 0x7d828b, 0.12); } else if (style === 'steel') { for (let k = 0; k < 7; k++) spoke(k / 7 * N, 0.22, 0.46, SIL, 0, 0.29, 0.06); } else { for (let k = 0; k < 5; k++) for (const q of [-1, 1]) spoke(k / 5 * N + q * 0.07, 0.085, 0.075, SIL, q * 0.2, 0.16); }
+  add(lathe([[0, 0.25], [0.085, 0.25], [0.115, 0.225], [0.13, 0.12]], 18), style === 'steel' ? DK : SIL); for (let k = 0; k < 5; k++) add(cyl(0.017, 0.017, 0.03, 6), 0x55585f, 0.215, Math.cos(k / 5 * N) * 0.15, Math.sin(k / 5 * N) * 0.15, [0, 0, Math.PI / 2]);
+  return (WH[key] = { tire: merge([{ g: tire }]), rim: merge(L, true) });
 }

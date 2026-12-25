@@ -147,7 +147,7 @@ export class Adventure {
     k.headG.add(g);
     const seen = new Set(), c = new THREE.Color(), skinC = new THREE.Color(0x4f7a3a);
     // البشرة الزرقاء للمارد تصير خضراء
-    k.mesh.traverse((o) => { const a = o.isMesh && o.geometry.attributes.color; if (!a || seen.has(o.geometry)) return; seen.add(o.geometry); for (let i = 0; i < a.count; i++) { c.fromBufferAttribute(a, i); if (c.b > c.r * 1.35 && c.g > c.r * 1.1) { const l = (c.r + c.g + c.b) / 1.6; a.setXYZ(i, skinC.r * l, skinC.g * l, skinC.b * l); } } a.needsUpdate = true; });
+    k.mesh.traverse((o) => { const a = o.isMesh && o.geometry.attributes.color; if (!a || o.geometry.userData.shared || seen.has(o.geometry)) return; seen.add(o.geometry); for (let i = 0; i < a.count; i++) { c.fromBufferAttribute(a, i); if (c.b > c.r * 1.35 && c.g > c.r * 1.1) { const l = (c.r + c.g + c.b) / 1.6; a.setXYZ(i, skinC.r * l, skinC.g * l, skinC.b * l); } } a.needsUpdate = true; });
   }
 
   // ---------- الكنوز ----------

@@ -66,37 +66,49 @@ function shadowTexture() {
 
 // السيارة: هيكل جاهز مشترك من cars.js + مواد خاصة باللاعب + السائق داخل المقصورة
 // open = سقف مكشوف (شخصيات المغامرات ومنصّة التتويج حتى تظهر الوجوه)
-const HEAD_FIT = { helm: 0.5, turban: 0.52, fez: 0.53, genie: 0.52, tiara: 0.56 };
+// ألوان طلاء حقيقية معدنية قريبة من لون كل متسابق
+const FACTORY = [0x9c0f17, 0x45207a, 0x145c55, 0xa87a35, 0x12477f, 0x2a2c31, 0xa01045, 0x1a7f9c, 0x241470, 0x55701f];
+const HEAD_FIT = { helm: 0.56, turban: 0.6, fez: 0.59, genie: 0.6, tiara: 0.62 };
+// سقف لشدة اللمعان: انعكاس الشمس يلمع ولا يُعمي
+const calm = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = min( outgoingLight, vec3( 1.7 ) );\n#include <opaque_fragment>'); };
+// لوحة أرقام عربية
+function plateTex(i) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d');
+  g.fillStyle = '#f4f4ee'; g.fillRect(0, 0, 256, 64); g.strokeStyle = '#1b1b1b'; g.lineWidth = 4; g.strokeRect(3, 3, 250, 58); g.fillStyle = '#14532d'; g.fillRect(5, 5, 30, 54);
+  g.fillStyle = '#111'; g.font = 'bold 40px Cairo, Tahoma, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(1307 + i * 731).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]), 192, 35); g.fillText(['ر م ل', 'ب ر ق', 'ن خ ل', 'د ر ر', 'ب ح ر'][i % 5], 88, 33);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
 function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false) {
   const g = new THREE.Group();
   const body = new THREE.Group();
   g.add(body);
-  const car = carModel(kind, open), own = pt.c === undefined, steel = kind === 'steel' && own;
-  const pc = new THREE.Color(own ? ch.color : pt.c); if (steel) pc.lerp(new THREE.Color(0xa9b0b8), 0.72);
-  const po = { roughness: pt.r === undefined ? (steel ? 0.34 : 0.2) : pt.r, metalness: pt.m === undefined ? (steel ? 0.85 : 0.35) : pt.m, envMapIntensity: 1.3 };
+  const car = carModel(kind, open, !KART_GFX.coat), own = pt.c === undefined, steel = kind === 'steel' && own;
+  const pc = new THREE.Color(own ? FACTORY[charI] : pt.c); if (steel) pc.lerp(new THREE.Color(0xa9b0b8), 0.72);
+  const po = { roughness: pt.r === undefined ? (steel ? 0.34 : 0.24) : pt.r, metalness: pt.m === undefined ? (steel ? 0.85 : 0.4) : pt.m, envMapIntensity: KART_GFX.night ? 1.7 : 0.85, vertexColors: true };
   // طلاء بطبقة لامعة فوقه في الجودة العالية
-  const paint = KART_GFX.coat && pt.r === undefined && !steel ? new THREE.MeshPhysicalMaterial({ color: pc, ...po, roughness: Math.max(po.roughness, 0.3), clearcoat: 1, clearcoatRoughness: 0.12 }) : STD(pc, po);
+  const paint = KART_GFX.coat && pt.r === undefined && !steel ? new THREE.MeshPhysicalMaterial({ color: pc, ...po, roughness: Math.max(po.roughness, 0.42), clearcoat: 0.8, clearcoatRoughness: 0.1 }) : STD(pc, po);
   const glow = new THREE.MeshBasicMaterial({ color: 0x1a0d08 });
   const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xeaf4ff).multiplyScalar(2.2) });
   const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1a14).multiplyScalar(0.9) });
   const chrome = STD(0xc4c8ce, { roughness: 0.2, metalness: 1 });
-  const glass = STD(0x0c1218, { roughness: 0.16, metalness: 0.1, transparent: true, opacity: 0.66, envMapIntensity: 1.9, depthWrite: false }); glass.userData.op = 0.66;
+  const glass = STD(0x0c1218, { roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.78, envMapIntensity: 1.9, depthWrite: false }); glass.userData.op = 0.78;
   const tint = glass.clone(); tint.opacity = tint.userData.op = 0.94; tint.side = THREE.DoubleSide;
   // مادة بألوان مخزّنة في الشكل نفسه: وجه المتسابق وملابسه كلها في رسمة واحدة
   const vc = STD(0xffffff, { vertexColors: true, roughness: 0.72 }), vcSide = STD(0xffffff, { vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   const cloth = ch.wear === 'shemagh' ? STD(0xffffff, { map: checkerTex('#ffffff', '#c1121f'), roughness: 0.9 }) : null;
   const clothSide = cloth && cloth.clone(); if (clothSide) clothSide.side = THREE.DoubleSide;
   const add = (geo, mat, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
-  const M = { paint, glow, head, tail, chrome, glass, tint, vc, dark: STD(0x111216, { roughness: 0.28, metalness: 0.3 }), well: STD(0x050506, { roughness: 1, side: THREE.DoubleSide }),
+  const M = { paint, glow, head, tail, chrome, glass, tint, vc, dark: STD(0xffffff, { vertexColors: true, roughness: 0.2, metalness: 0.15 }), plate: new THREE.MeshLambertMaterial({ map: plateTex(charI) }), well: STD(0x050506, { roughness: 1, side: THREE.DoubleSide }),
     trim: STD(kind === 'lamp' ? 0xe2a92e : new THREE.Color(ch.trim).multiplyScalar(0.85), { roughness: 0.3, metalness: 0.75 }), screen: new THREE.MeshBasicMaterial({ color: 0x2f7fb0 }) };
+  for (const k of ['paint', 'glass', 'tint', 'chrome', 'dark', 'trim']) M[k].onBeforeCompile = calm;
   for (const k in car.geos) { const m = add(car.geos[k], M[k], 0, 0, 0); m.userData.keep = true; m.castShadow = k === 'paint' || k === 'dark'; if (k === 'glass' || k === 'tint') m.renderOrder = k === 'glass' ? 2 : 1; }
 
   // السائق في مقعده الأيسر، بحجم يناسب المقصورة
-  const seat = new THREE.Group(), k = open ? 0.8 : (HEAD_FIT[ch.wear] || 0.58) * car.fit; seat.scale.setScalar(k); seat.position.set(car.seat[0], car.seat[1] - 0.95 * k, car.seat[2] + 0.36 * k); body.add(seat);
-  const face = buildDriver(ch, charI, seat, add, { vc, vcSide, cloth, clothSide }), { headG, armsG } = face;
+  const seat = new THREE.Group(), k = open ? 0.8 : (HEAD_FIT[ch.wear] || 0.64) * car.fit; seat.scale.setScalar(k); seat.position.set(car.seat[0], car.seat[1] - 0.95 * k, car.seat[2] + 0.36 * k); body.add(seat);
+  const face = buildDriver(ch, charI, seat, add, { vc, vcSide, cloth, clothSide }), { headG, armsG } = face; if (!open) headG.scale.setScalar(0.98); // نسب أقرب للإنسان داخل السيارة
 
   // العجلات: إطار وجنط، مشتركة بين السيارات من الطراز نفسه
-  const wheels = [], W = wheelModel(car.style), rubber = STD(0x141416, { roughness: 0.9 }), rim = STD(0xffffff, { vertexColors: true, roughness: 0.3, metalness: 0.75 });
+  const wheels = [], W = wheelModel(car.style, !KART_GFX.coat), rubber = STD(0x141416, { roughness: 0.9 }), rim = STD(0xffffff, { vertexColors: true, roughness: 0.3, metalness: 0.75 }); rim.onBeforeCompile = calm;
   for (const q of car.wheels) {
     const w = new THREE.Group(), spin = new THREE.Group();
     for (const [geo, mat] of [[W.tire, rubber], [W.rim, rim]]) { const m = new THREE.Mesh(geo, mat); m.userData.keep = true; if (q.x < 0) m.rotation.y = Math.PI; spin.add(m); }
