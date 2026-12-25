@@ -77,6 +77,7 @@ export class Audio {
     this.wind = loop('highpass', 1800, 0.4);
     this.sand = loop('lowpass', 420, 0.6);
     this.crowd = loop('bandpass', 900, 0.7);
+    this.rain = loop('highpass', 2600, 0.3);
     // محرك أقرب منافس: يُسمع من جهته
     this.pan = c.createStereoPanner ? c.createStereoPanner() : null;
     if (this.pan) this.pan.connect(this.loops);
@@ -115,7 +116,8 @@ export class Audio {
     set(this.eng.g, on * (0.06 + this.rpm * 0.055), 0.08);
     set(this.rumble.f, 110 + this.rpm * 160); set(this.rumble.g, on * (0.1 + this.rpm * 0.1));
     set(this.skid.f, 900 + s * 700 + Math.sin(t * 9) * 60); set(this.skid.g, on * (st.skid || 0) * (st.sand ? 0.05 : 0.22), 0.05);
-    set(this.wind.g, on * Math.min(0.11, s * s * 0.045 + (st.boost ? 0.05 : 0) + (st.draft || 0) * 0.06), 0.12);
+    set(this.wind.g, on * Math.min(0.11, s * s * 0.045 + (st.boost ? 0.05 : 0) + (st.draft || 0) * 0.06) + on * (st.gale || 0) * 0.14, 0.12);
+    set(this.rain.g, on * (st.rain || 0) * 0.13, 0.4);
     set(this.sand.g, on * (st.sand ? Math.min(0.5, s * 0.8) : 0), 0.08);
     // المنافس القريب: أعلى كلما اقترب، ونغمته ترتفع وهو قادم وتهبط وهو مبتعد
     const r = st.rival, rv = r ? clamp(1 - r.d / 38, 0, 1) : 0;

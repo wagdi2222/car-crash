@@ -31,7 +31,7 @@ export class Arena {
     this.rampGeo = rampGeometry(10, 6, 1.4);
     this.rampMat = new THREE.MeshLambertMaterial({ map: rampTexture() });
     LAYOUTS[course.layout](this);
-    this.autoBoxes();
+    if (!this.noBoxes) this.autoBoxes();
     // حصى وشجيرات في الساحات الرملية
     if (course.layout === 'oasis' || course.layout === 'rocks') this.b.scatter(this.theme, (rr) => {
       const t = rr() * Math.PI * 2, d = Math.sqrt(rr()) * (this.R + 30), x = Math.cos(t) * d, z = Math.sin(t) * d;
@@ -614,6 +614,55 @@ const LAYOUTS = {
     for (let q = 0; q < 34; q++) { const t = q / 34 * 6.283 + r() * 0.1, d = R + 34 + r() * 46; cityTower(b, Math.cos(t) * d, Math.sin(t) * d, 40 + r() * 80, 15 + r() * 9, m, q); }
     for (let q = 0; q < 34; q++) { const t = q / 34 * 6.283, d = R + 130 + r() * 200; cityTower(b, Math.cos(t) * d, Math.sin(t) * d, 100 + r() * 160, 24 + r() * 14, m, q + 1); }
     ['ساحة الأضواء', 'رالي الرمال', 'المستقبل هنا', 'انطلق!'].forEach((s, q) => { const t = q / 4 * 6.283 + 0.4; billboard(a.group, Math.cos(t) * (R + 4), 17, Math.sin(t) * (R + 4), -t - Math.PI / 2, 40, s, ['#2a1a6a', '#6a1048', '#0e4a5a', '#3a1a5a'][q], ['#24e0e8', '#ffb03a', '#ff3fa4', '#24e0e8'][q]); });
+  },
+
+  // ملعب كرة السيارات: عشب بخطوط، ومرميان، ومدرجات
+  pitch(a) {
+    const b = a.b, X = a.hw, Z = a.hd, GW = a.goalW = 21, white = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const tex = canvasTex(2048, 1280, (g, w, h) => {
+      const sx = w / (X * 2 + 4), r = rng(4);
+      for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#5f8f45' : '#527f3b'; g.fillRect(i * w / 16, 0, w / 16 + 1, h); }
+      for (let i = 0; i < 30000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(210,225,140,.12)' : 'rgba(8,40,8,.12)'; g.fillRect(r() * w, r() * h, 2, 3); }
+      g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 9; g.strokeRect(14, 14, w - 28, h - 28);
+      g.beginPath(); g.moveTo(w / 2, 14); g.lineTo(w / 2, h - 14); g.stroke(); g.beginPath(); g.arc(w / 2, h / 2, 26 * sx, 0, 7); g.stroke();
+      g.save(); g.translate(w / 2, h / 2); star8(g, 0, 0, 9 * sx, null, 'rgba(255,255,255,.85)'); g.restore();
+      for (const s of [0, 1]) { const x0 = s ? w - 14 - 34 * sx : 14; g.strokeRect(x0, h / 2 - 34 * sx, 34 * sx, 68 * sx); g.fillStyle = s ? 'rgba(60,130,255,.2)' : 'rgba(230,57,70,.2)'; g.fillRect(x0, h / 2 - 34 * sx, 34 * sx, 68 * sx); }
+    });
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(X * 2 + 4, Z * 2 + 4), new THREE.MeshLambertMaterial({ map: tex })); f.rotation.x = -Math.PI / 2; f.position.y = 0.02; a.group.add(f);
+    // سور منخفض بلونين، وفتحتا المرميين
+    const cols = [L(0xf4ead4), L(0x1aa39a)], wall = (x, z, w, d, m) => { const q = new THREE.Mesh(new THREE.BoxGeometry(w, 3.4, d), m); q.position.set(x, 1.7, z); a.group.add(q); };
+    for (let i = 0, n = Math.round(X / 5); i < n; i++) for (const s of [-1, 1]) wall(-X + (i + 0.5) * 2 * X / n, s * (Z + 1), 2 * X / n, 2, cols[i % 2]);
+    for (let i = 0, n = Math.round((Z - GW) / 5); i < n; i++) for (const s of [-1, 1]) for (const e of [-1, 1]) wall(s * (X + 1), e * (GW + (i + 0.5) * (Z - GW) / n), 2, (Z - GW) / n, cols[i % 2]);
+    // المرميان: قائمان وعارضة وشبكة
+    const net = canvasTex(128, 128, (g) => { g.clearRect(0, 0, 128, 128); g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 3; for (let i = 0; i <= 128; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 128); g.moveTo(0, i); g.lineTo(128, i); g.stroke(); } });
+    net.wrapS = net.wrapT = THREE.RepeatWrapping; net.repeat.set(5, 2);
+    const nm = new THREE.MeshBasicMaterial({ map: net, transparent: true, side: THREE.DoubleSide, depthWrite: false }), GH = a.goalH = 14;
+    for (const s of [-1, 1]) {
+      const c = new THREE.MeshLambertMaterial({ color: s < 0 ? 0xe63946 : 0x3a86ff, emissive: s < 0 ? 0x5a0c12 : 0x0c2a5a }), x = s * (X + 0.5);
+      for (const e of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, GH, 14), c); p.position.set(x, GH / 2, e * GW); a.group.add(p); const sn = new THREE.Mesh(new THREE.PlaneGeometry(12, GH), nm); sn.position.set(x + s * 6, GH / 2, e * GW); a.group.add(sn); }
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, GW * 2 + 1.8, 14), c); t.rotation.x = Math.PI / 2; t.position.set(x, GH, 0); a.group.add(t);
+      const bk = new THREE.Mesh(new THREE.PlaneGeometry(GW * 2, GH), nm); bk.rotation.y = Math.PI / 2; bk.position.set(x + s * 12, GH / 2, 0); a.group.add(bk);
+      const top = new THREE.Mesh(new THREE.PlaneGeometry(12, GW * 2), nm); top.rotation.x = -Math.PI / 2; top.position.set(x + s * 6, GH, 0); a.group.add(top);
+      const fl = new THREE.Mesh(new THREE.PlaneGeometry(13, GW * 2), c); fl.rotation.x = -Math.PI / 2; fl.position.set(x + s * 6.5, 0.04, 0); a.group.add(fl);
+    }
+    // مدرجات مزدحمة، وأبراج إضاءة، ونخيل خلفها
+    const stand = L(0xc9a273), seats = [], r = b.r;
+    for (const s of [-1, 1]) for (let j = 0; j < 5; j++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(X * 2, 2 + j * 1.8, 3.4), stand); m.position.set(0, 1 + j * 0.9, s * (Z + 7 + j * 3.4)); a.group.add(m);
+      for (let x = -X + 2; x < X - 2; x += 2.3) if (r() > 0.22) seats.push([x + r() * 0.8, 2 + j * 1.8, s * (Z + 7 + j * 3.4)]);
+    }
+    const bd = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.42, 0.9, 1, 5), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), seats.length), hd = new THREE.InstancedMesh(new THREE.SphereGeometry(0.34, 5, 4), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), seats.length);
+    const m4 = new THREE.Matrix4(), c = new THREE.Color(), wear = [0xe63946, 0xffffff, 0x3a86ff, 0xffffff, 0xf2c14e, 0x1b1b1b], skins = [0xc68642, 0xa86b3c, 0xe0ac69, 0x8d5524];
+    seats.forEach((q, i) => { bd.setMatrixAt(i, m4.makeTranslation(q[0], q[1] + 0.8, q[2])); bd.setColorAt(i, c.set(wear[Math.floor(r() * 6)])); hd.setMatrixAt(i, m4.makeTranslation(q[0], q[1] + 1.8, q[2])); hd.setColorAt(i, c.set(skins[Math.floor(r() * 4)])); });
+    for (const m of [bd, hd]) { m.userData.keep = m.userData.noShadow = true; m.computeBoundingSphere(); a.group.add(m); }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const x = sx * (X + 14), z = sz * (Z + 16), p = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.3, 40, 10), L(0x8a8f98)); p.position.set(x, 20, z); a.group.add(p);
+      const h = new THREE.Mesh(new THREE.BoxGeometry(12, 6, 1.4), new THREE.MeshBasicMaterial({ color: 0xfff6dd })); h.position.set(x, 41, z); h.rotation.y = Math.atan2(-x, -z); a.group.add(h);
+    }
+    for (let q = 0; q < 40; q++) { const t = q / 40 * 6.283, d = X + 62 + r() * 40; b.palm(Math.cos(t) * d, Math.sin(t) * d, 9 + r() * 6); }
+    for (const s of [-1, 1]) for (const e of [-1, 1]) { a.pad(s * X * 0.45, e * Z * 0.72, s > 0 ? -Math.PI / 2 : Math.PI / 2); a.boxSpots.push(new THREE.Vector3(s * X * 0.62, 1.4, e * Z * 0.35), new THREE.Vector3(s * X * 0.25, 1.4, e * Z * 0.6), new THREE.Vector3(s * X * 0.88, 1.4, e * Z * 0.8)); }
+    a.boxSpots.push(new THREE.Vector3(0, 1.4, Z * 0.82), new THREE.Vector3(0, 1.4, -Z * 0.82));
+    a.noBoxes = true;
   },
 
   // وادي الأعمدة: أعمدة صخرية وهضاب داخل جرف دائري

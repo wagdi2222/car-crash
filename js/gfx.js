@@ -65,6 +65,7 @@ export const U = {
   uSunFog: { value: new THREE.Color(0, 0, 0) },
   uRip: { value: 1 },
   uLeaf: { value: 0.2 },
+  uWet: { value: 0 }, // بلل الطريق أثناء المطر
 };
 
 // ---------- ألوان نهائية سينمائية + ضباب موحّد ----------
@@ -121,7 +122,7 @@ const KIND = {
   road: `
     vec2 gp = vWp.xz;
     vec4 n1 = texture2D( uNoise, gp * 0.017 );
-    diffuseColor.rgb *= mix( 0.78, 1.16, n1.g );
+    diffuseColor.rgb *= mix( 0.78, 1.16, n1.g ) * ( 1.0 - 0.42 * uWet );
     #ifndef GFX_LOW
       float gNear = 1.0 - smoothstep( 8.0, 55.0, gDist );
       vec4 n3 = texture2D( uNoise, gp * 0.55 );
@@ -248,7 +249,7 @@ export function dress(mat, kind) {
     sh.fragmentShader = def + sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vWp; varying vec3 vWn;
-        uniform sampler2D uNoise; uniform float uTime, uRip, uLeaf; uniform vec3 uSunDir, uSunFog;
+        uniform sampler2D uNoise; uniform float uTime, uRip, uLeaf, uWet; uniform vec3 uSunDir, uSunFog;
         uniform sampler2D uSlope;
         vec4 gSl( vec2 p ) { return texture2D( uSlope, p ) * 2.0 - 1.0; }
         vec3 gTriS( vec3 p, vec3 w, float veins ) {
@@ -268,6 +269,8 @@ export function dress(mat, kind) {
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec3 gG = vec3( 0.0 ); float gDist = length( vViewPosition );
         ${frag}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        ${kind === 'road' && mat.isMeshStandardMaterial ? 'roughnessFactor = mix( roughnessFactor, 0.22, uWet * 0.85 );' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         #ifndef GFX_LOW
         {

@@ -1,7 +1,7 @@
 // السيارات: الشكل والفيزياء
 import * as THREE from '../lib/three.module.min.js';
 import { mergeStatic } from './scenery.js';
-import { glowTexture } from './gfx.js';
+import { glowTexture, U } from './gfx.js';
 import { buildDriver } from './looks.js';
 import { BODIES, OWN_BODY, carModel, wheelModel } from './cars.js';
 
@@ -22,7 +22,7 @@ export const CHARS = [
 export const MAX_SPEED = 46;
 const ACC = 26, BRAKE = 55, REV = -14;
 
-export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32, CARPET: 64, STORM: 128, FIN: 256, AIR: 512, OUT: 1024, CLOAK: 2048, AMULET: 4096, INV: 8192, TRICK: 16384 };
+export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32, CARPET: 64, STORM: 128, FIN: 256, AIR: 512, OUT: 1024, CLOAK: 2048, AMULET: 4096, INV: 8192, TRICK: 16384, POW: 32768, SLEEP: 65536 };
 
 // هل الظلال الحقيقية مفعّلة؟ (تُضبط من إعداد الجودة)
 export const KART_GFX = { coat: false, realShadows: false, night: false, ground: () => 0 };
@@ -36,7 +36,8 @@ export const FLAMES = [
 ];
 export const MAX_COINS = 10;
 // معامل سرعة المباراة (سرعة اللعبة × إبطاء إضافي في المعارك)، تضبطه اللعبة عند البدء
-export const KART_TUNE = { speed: 1 };
+// grip: تماسك الطريق (يقل مع المطر والعاصفة)
+export const KART_TUNE = { speed: 1, grip: 1 };
 export const TEAMS = [
   { name: 'الصقور', color: 0xe63946, css: '#e63946', icon: '🔴' },
   { name: 'الفهود', color: 0x3a86ff, css: '#3a86ff', icon: '🔵' },
@@ -71,6 +72,23 @@ const FACTORY = [0x9c0f17, 0x45207a, 0x145c55, 0xa87a35, 0x12477f, 0x2a2c31, 0xa
 const HEAD_FIT = { helm: 0.56, turban: 0.6, fez: 0.59, genie: 0.6, tiara: 0.62 };
 // سقف لشدة اللمعان: انعكاس الشمس يلمع ولا يُعمي
 const calm = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = min( outgoingLight, vec3( 1.7 ) );\n#include <opaque_fragment>'); };
+// ضرر ظاهر على الطلاء: خدوش وسواد وانبعاجات تزيد مع كل إصابة. uDmg من ٠ إلى ١
+const worn = (u) => (sh) => {
+  Object.assign(sh.uniforms, u);
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP; uniform float uDmg, uDs;')
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vOP = position;
+      float gDn = sin( position.x * 3.1 + uDs ) * sin( position.y * 4.3 + uDs * 1.7 ) + 0.6 * sin( position.z * 3.3 - uDs ) * sin( position.x * 2.1 + position.y * 2.7 );
+      transformed += vec3( gDn * 0.09, -abs( gDn ) * 0.06, gDn * 0.05 ) * uDmg;`);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP; uniform float uDmg, uDs; uniform sampler2D uNoise;')
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      if ( uDmg > 0.01 ) {
+        vec4 gs = texture2D( uNoise, vec2( vOP.z * 0.35 + vOP.x * 0.3, vOP.y * 1.9 + vOP.x * 0.8 ) + uDs ), gb = texture2D( uNoise, vOP.zx * vec2( 0.16, 0.2 ) + vOP.y * 0.11 + uDs );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.42, 0.41, 0.4 ), smoothstep( 1.0 - uDmg * 0.24, 1.03 - uDmg * 0.2, gs.b ) * 0.9 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.018, 0.015, 0.013 ), smoothstep( 0.98 - uDmg * 0.5, 1.12 - uDmg * 0.42, gb.g ) * 0.88 );
+      }`);
+  calm(sh);
+};
 // لوحة أرقام عربية
 function plateTex(i) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d');
@@ -101,6 +119,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
   const M = { paint, glow, head, tail, chrome, glass, tint, vc, dark: STD(0xffffff, { vertexColors: true, roughness: 0.2, metalness: 0.15 }), plate: new THREE.MeshLambertMaterial({ map: plateTex(charI) }), well: STD(0x050506, { roughness: 1, side: THREE.DoubleSide }),
     trim: STD(kind === 'lamp' ? 0xe2a92e : new THREE.Color(ch.trim).multiplyScalar(0.85), { roughness: 0.3, metalness: 0.75 }), screen: new THREE.MeshBasicMaterial({ color: 0x2f7fb0 }) };
   for (const k of ['paint', 'glass', 'tint', 'chrome', 'dark', 'trim']) M[k].onBeforeCompile = calm;
+  const wear = { uDmg: { value: 0 }, uDs: { value: Math.random() * 7 }, uNoise: U.uNoise }; paint.onBeforeCompile = worn(wear);
   for (const k in car.geos) { const m = add(car.geos[k], M[k], 0, 0, 0); m.userData.keep = true; m.castShadow = k === 'paint' || k === 'dark'; if (k === 'glass' || k === 'tint') m.renderOrder = k === 'glass' ? 2 : 1; }
 
   // السائق في مقعده الأيسر، بحجم يناسب المقصورة
@@ -195,27 +214,28 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
   const mats = new Set();
   body.traverse((o) => { if (o.isMesh) mats.add(o.material); });
   g.children.forEach((c) => { if (wheels.includes(c)) c.traverse((o) => { if (o.isMesh) mats.add(o.material); }); });
-  return { g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, rear: car.rear, seat, open, mats: [...mats] };
+  return { g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, wear, rear: car.rear, seat, open, mats: [...mats] };
 }
 
-function nameSprite(text, color) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+function nameSprite(text, color, title) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = title ? 104 : 64;
   const g = c.getContext('2d');
   g.font = 'bold 34px Cairo, sans-serif';
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
   g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeText(text, 128, 32);
   g.fillStyle = '#' + new THREE.Color(color).getHexString(); g.fillText(text, 128, 32);
+  if (title) { g.font = 'bold 25px Cairo, sans-serif'; g.lineWidth = 5; g.strokeText(title, 128, 80); g.fillStyle = '#ffd35c'; g.fillText(title, 128, 80); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
-  s.scale.set(5, 1.25, 1);
-  s.position.y = 3.1;
+  s.scale.set(5, title ? 2.03 : 1.25, 1);
+  s.position.y = title ? 3.35 : 3.1;
   s.renderOrder = 10;
   return s;
 }
 
 export class Kart {
-  constructor(scene, { id, name, char, owned, bot, skin, open }) {
-    this.id = id; this.name = name; this.char = char % CHARS.length;
+  constructor(scene, { id, name, char, owned, bot, skin, open, title }) {
+    this.id = id; this.title = title || ''; this.name = name; this.char = char % CHARS.length;
     this.owned = owned; this.bot = bot;
     const ch = CHARS[this.char];
     const pt = PAINTS[skin && skin[0] | 0] || PAINTS[0];
@@ -225,10 +245,10 @@ export class Kart {
     this.blink = 1 + Math.random() * 4; this.joy = 0;
     const m = buildModel(ch, pt, this.char, (BODIES[bi - 1] || BODIES[own]).id, open);
     this.mesh = m.g; this.mesh.rotation.order = 'YXZ'; this.headG = m.headG; this.armsG = m.armsG; this.face = m.face;
-    Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, glowMat: m.glow, paint: m.paint, mats: m.mats, rear: m.rear, seat: m.seat, openTop: !!m.open });
+    Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, wear: m.wear, glowMat: m.glow, paint: m.paint, mats: m.mats, rear: m.rear, seat: m.seat, openTop: !!m.open });
     this.st = ch.st;
     scene.add(this.mesh); scene.add(this.shadow);
-    if (!owned || bot) { this.label = nameSprite(name, 0xffffff); this.mesh.add(this.label); }
+    if (!owned || bot) { this.label = nameSprite(name, 0xffffff, this.title); this.mesh.add(this.label); }
     this.pos = new THREE.Vector3();
     this.heading = 0; this.speed = 0; this.y = 0; this.vy = 0;
     this.drifting = false; this.driftDir = 0; this.driftT = 0; this.driftLvl = 0;
@@ -251,7 +271,19 @@ export class Kart {
     this.gy = 0; this.gv = 0; this.airT = 0; this.bigAir = false; this.trick = 0; this.trickT = 0; this.trickDir = 1; this.pitchVis = 0;
     this.susp = 0; this.suspV = 0; this.cheer = 0;
     this.coins = 0; this.draftT = 0;
+    // القدرة الخاصة: شحنتها، ومدة عملها. والضرر الظاهر من ٠ إلى ٣. والحجم (المارد والوحش)
+    this.pow = 0; this.powT = 0; this.sleepT = 0; this.px = 0; this.pz = 0;
+    this.dmg = 0; this.dmgT = 0; this.ghoul = false; this.sizeVis = 1;
+    this.cutJ = -1; // موضعه داخل الممر السري (−١ = على الطريق)
+    this.up = [0, 0]; // تطوير المحرك والإطارات
   }
+
+  // يطيح بمن يلمسه / لا تؤثر فيه الأسلحة / حجمه الحالي
+  get ram() { return this.genieT > 0 || this.ghoul || (this.powT > 0 && (this.char === 0 || this.char === 8)); }
+  get safe() { return this.genieT > 0 || this.cloakT > 0 || this.invT > 0 || (this.powT > 0 && (this.char < 2 || (this.char > 5 && this.char < 9))); }
+  get size() { return this.ghoul ? 1.8 : this.powT > 0 && this.char === 8 ? 1.7 : 1; }
+  // ضرر ظاهر فقط: لا يبطئ السيارة، ويصلح نفسه بعد مدة
+  hurt(v) { this.dmg = Math.min(3, this.dmg + v); this.dmgT = 9; }
 
   // الفريق: دائرة ملونة تحت السيارة واسم بلون الفريق
   setTeam(team) {
@@ -261,7 +293,7 @@ export class Kart {
     const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.9, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(t.color).multiplyScalar(1.6), transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.15;
     this.mesh.add(ring);
-    if (this.label) { this.mesh.remove(this.label); this.label = nameSprite(this.name, t.color); this.mesh.add(this.label); }
+    if (this.label) { this.mesh.remove(this.label); this.label = nameSprite(this.name, t.color, this.title); this.mesh.add(this.label); }
   }
 
   get fwd() { return new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)); }
@@ -295,6 +327,8 @@ export class Kart {
     if (this.amuletT > 0) f |= F.AMULET;
     if (this.invT > 0) f |= F.INV;
     if (this.trickT > 0) f |= F.TRICK;
+    if (this.powT > 0) f |= F.POW;
+    if (this.sleepT > 0) f |= F.SLEEP;
     return f;
   }
 
@@ -302,11 +336,13 @@ export class Kart {
 
   // يرجع true إذا أصابت الضربة السيارة فعلاً
   hit(kind) {
-    if (this.genieT > 0 || this.cloakT > 0 || this.invT > 0) return false;
+    if (this.safe) return false;
+    // الوحش لا يدور، لكن كل ضربة تنقص من قوته
+    if (this.ghoul) { this.invT = 0.7; this.speed *= 0.55; this.hurt(0.5); return true; }
     if (this.shieldT > 0) { this.shieldT = 0; return false; }
     if (this.orbit > 0) { this.orbit--; return false; }
     this.spinT = kind === 'oil' ? 1.0 : 1.4;
-    if (kind !== 'oil') this.vy = 8;
+    if (kind !== 'oil') { this.vy = 8; this.hurt(1); }
     this.lost = Math.min(3, this.coins); this.coins -= this.lost;
     this.trick = 0; this.trickT = 0; this.draftT = 0;
     this.drifting = false; this.driftT = 0; this.boostT = 0; this.carpetT = 0;
@@ -316,20 +352,25 @@ export class Kart {
   update(dt, inp, track, fx) {
     const ev = {};
     // العدادات
-    for (const k of ['boostT', 'shieldT', 'genieT', 'carpetT', 'stormT', 'cloakT', 'amuletT', 'invT']) if (this[k] > 0) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ['boostT', 'shieldT', 'genieT', 'carpetT', 'stormT', 'cloakT', 'amuletT', 'invT', 'powT', 'sleepT']) if (this[k] > 0) this[k] = Math.max(0, this[k] - dt);
 
-    this.offroad = track.surface(this.pos, this.idx).offroad;
+    if (this.dmgT > 0) this.dmgT -= dt; else if (this.dmg > 0) this.dmg = Math.max(0, this.dmg - dt * 0.35);
+    this.offroad = track.surface(this.pos, this.idx, this).offroad;
 
     // صفات المتسابق: السرعة والتسارع والتحكم
     const [stS, stA, stT] = this.st;
-    const acc = ACC * KART_TUNE.speed * (1 + (stA - 3) * 0.07), handling = 1 + (stT - 3) * 0.06;
+    const [upE, upT] = this.up, P = this.powT > 0 ? this.char : -1;
+    const acc = ACC * KART_TUNE.speed * (1 + (stA - 3) * 0.07 + upE * 0.03), handling = 1 + (stT - 3) * 0.06;
     // الالتفاف يتبع سرعة المباراة: سيارة أبطأ تلتف أبطأ، وإلا دارت حول نفسها في دائرة ضيقة
     const turn = handling * (0.3 + 0.6 * KART_TUNE.speed);
-    let max = MAX_SPEED * KART_TUNE.speed * this.botSpeed * this.slowMul * (1 + (stS - 3) * 0.022);
-    if (this.offroad && this.genieT <= 0 && this.carpetT <= 0) max *= 0.62;
+    let max = MAX_SPEED * KART_TUNE.speed * this.botSpeed * this.slowMul * (1 + (stS - 3) * 0.022 + upE * 0.012);
+    if (this.offroad && this.genieT <= 0 && this.carpetT <= 0 && P !== 0 && P !== 6 && P !== 8) max *= 0.62 + upT * 0.03;
     if (this.boostT > 0) max *= 1.38;
     if (this.genieT > 0) max *= 1.22;
     if (this.stormT > 0) max *= 0.72;
+    if (P >= 0) max *= [1.24, 1.1, 1, 1, 1, 1, 1.28, 1.08, 1.16, 1][P];
+    if (this.sleepT > 0) max *= 0.5;
+    if (this.ghoul) max *= 1.12;
     max *= 1 + this.coins * 0.006; // كل دينار يزيد السرعة قليلاً
 
     const grounded = this.y <= 0.15;
@@ -345,7 +386,9 @@ export class Kart {
     this.steerS += Math.max(-rate, Math.min(rate, st - this.steerS));
     const steer = this.steerS;
     // تشبّث الإطارات: قوي على الطريق، أضعف على الرمل، ضعيف في الانجراف
-    let grip = this.offroad && this.carpetT <= 0 ? 7 : 16;
+    // المطر يقلل التماسك (والإطارات المطوّرة تعوّض بعضه)
+    const wet = 1 - (1 - KART_TUNE.grip) * (1 - upT * 0.18);
+    let grip = this.offroad && this.carpetT <= 0 ? 7 : 16 * wet;
     const prevSpeed = this.speed;
 
     if (this.spinT > 0) {
@@ -400,7 +443,7 @@ export class Kart {
       if (this.drifting) {
         const into = st * this.driftDir; // -1..1
         yawT = this.driftDir * (1.35 + 1.05 * into) * turn; // للداخل = أضيق، وللخارج = شبه مستقيم
-        grip = this.offroad ? 4 : 6;
+        grip = this.offroad ? 4 : 6 * (0.4 + 0.6 * wet);
         this.driftT += dt * (1 + Math.max(0, into) * 0.5) * (this.offroad ? 0.5 : 1);
         const lvl = this.driftT > 2.6 ? 3 : this.driftT > 1.6 ? 2 : this.driftT > 0.7 ? 1 : 0;
         if (lvl > this.driftLvl) { this.driftLvl = lvl; ev.driftLvl = lvl; }
@@ -441,6 +484,8 @@ export class Kart {
     const f = this.fwd, r = this.right;
     this.pos.addScaledVector(f, this.speed * dt);
     this.pos.addScaledVector(r, this.vlat * dt);
+    // دفعة خارجية (زوبعة أو موجة) تتلاشى بسرعة
+    if (this.px || this.pz) { this.pos.x += this.px * dt; this.pos.z += this.pz * dt; const q = Math.exp(-4 * dt); this.px *= q; this.pz *= q; if (this.px * this.px + this.pz * this.pz < 0.04) this.px = this.pz = 0; }
     // الحركة العمودية: السيارة تتبع الأرض، وتطير إن هبطت الأرض تحتها أسرع من السقوط
     const g0 = this.gy, g1 = G(this.pos.x, this.pos.z);
     let vy = (this.y > 0 ? this.vy : this.vy > 0 ? this.vy + this.gv : this.gv) - 22 * dt;
@@ -480,6 +525,8 @@ export class Kart {
     this.wallV = 0;
     const b = track.bound(this);
     // على الجدار: تنزلق بمحاذاته وتفقد قليلاً من السرعة بدل التوقف
+    if (this.powT <= 0 && !this.ghoul && b.wall && this.wallV > 15 && !(this.crashT > 0)) { this.crashT = 1.2; this.hurt(0.35); ev.crash = this.wallV; }
+    if (this.crashT > 0) this.crashT -= dt;
     if (b.wall) { this.speed *= Math.pow(0.7, dt); this.vlat *= 0.3; ev.wall = true; }
 
     // التقدّم في السباق
@@ -489,7 +536,7 @@ export class Kart {
       if (delta > track.N / 2) delta -= track.N;
       this.prog += delta;
       this.idx = b.i;
-      const td = track.tangents[b.i];
+      const td = this.cutJ >= 0 ? track.cut.tan[this.cutJ] : track.tangents[b.i];
       if (f.x * td.x + f.z * td.z < -0.3 && this.speed > 5) this.wrongT += dt; else this.wrongT = 0;
     }
 
@@ -501,7 +548,7 @@ export class Kart {
         for (const s of [-1, 1]) fx.spark(back.clone().addScaledVector(this.right, s * 1.2).setY(0.3), col, f);
       }
       if (this.offroad && Math.abs(this.speed) > 10 && grounded && Math.random() < 0.6) fx.dust(back.clone().setY(0.4));
-      this.trackFx(fx, f, this.y < 0.2);
+      this.trackFx(fx, f, this.y < 0.2); this.wearFx(fx, f, dt);
       if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, this.rear - 0.1).addScaledVector(this.right, s * 0.45).setY(this.y + 0.55), f, this.flameC);
       if (this.carpetT > 0 && Math.random() < 0.5) fx.sparkle(this.pos.clone().setY(0.4));
       if (this.genieT > 0) fx.sparkle(this.pos.clone().setY(1 + Math.random() * 2));
@@ -521,6 +568,17 @@ export class Kart {
         if (!this.offroad && Math.random() < 0.45) fx.smoke(x, 0.35, z, f);
       }
     } else if (fx.skid) fx.skidEnd(this.id);
+  }
+
+  // دخان المحرك المتضرر، وآثار القدرة الخاصة وهي تعمل
+  wearFx(fx, f, dt) {
+    const y = this.y + 0.95;
+    if (this.dmg > 1.4 && Math.random() < dt * 14 * (this.dmg - 1)) fx.norm.add(this.pos.x + f.x * 1.5 + (Math.random() - 0.5) * 0.7, y, this.pos.z + f.z * 1.5 + (Math.random() - 0.5) * 0.7, f.x * this.speed * 0.4, 1.8 + Math.random(), f.z * this.speed * 0.4, this.dmg > 2.3 ? 0x26221f : 0x7a746c, 0.9 + Math.random() * 0.4, 0.5, { kind: 1, grow: 2.2, drag: 1, op: 0.5 });
+    if (this.dmg > 2.4 && Math.random() < dt * 5) fx.spark(this.pos.clone().addScaledVector(f, 1.4).setY(y), 0xffb050);
+    if (this.powT <= 0) return;
+    if (this.char === 0) { fx.wind(this.pos, f, 1); fx.trail(this.pos.clone().addScaledVector(f, -2.2).setY(y), 0xffb03a); }
+    else if (this.char === 1) for (let q = 0; q < 2; q++) { const a = performance.now() / 70 + q * 3.1; fx.glow.add(this.pos.x + Math.cos(a) * 4.4, 0.4 + Math.random() * 2.4, this.pos.z + Math.sin(a) * 4.4, -Math.sin(a) * 15, 2, Math.cos(a) * 15, q ? 0xff70c8 : 0xb070ff, 0.32, 0.9, { kind: 2, lum: 1.8 }); }
+    else if (Math.random() < 0.6) fx.sparkle(this.pos.clone().setY(this.y + Math.random() * 3));
   }
 
   // تحديث سيارة لاعب آخر من الشبكة (استيفاء)
@@ -547,13 +605,15 @@ export class Kart {
     this.cloakT = fl & F.CLOAK ? 1 : 0;
     this.amuletT = fl & F.AMULET ? 1 : 0;
     this.invT = fl & F.INV ? 1 : 0;
+    this.powT = fl & F.POW ? 1 : 0;
+    this.sleepT = fl & F.SLEEP ? 1 : 0;
     if (fl & F.TRICK) { if (this.trickT <= 0) { this.trickT = 0.6; this.trickDir = 0; } this.trickT = Math.max(0.01, this.trickT - dt); } else this.trickT = 0;
     if (fl & F.SPIN) this.spinAng += dt * 14; else this.spinAng = 0;
     if (fx) {
       const f = this.fwd;
       const back = this.pos.clone().addScaledVector(f, -1.6);
       if (this.drifting) for (const s of [-1, 1]) fx.spark(back.clone().addScaledVector(this.right, s * 1.2).setY(0.3), 0xffffff);
-      this.trackFx(fx, f, this.y < 0.2);
+      this.trackFx(fx, f, this.y < 0.2); this.wearFx(fx, f, dt);
       if (this.boostT > 0) for (const s of [-1, 1]) fx.flame(this.pos.clone().addScaledVector(f, this.rear - 0.1).addScaledVector(this.right, s * 0.45).setY(this.y + 0.55), f, this.flameC);
       if (this.genieT > 0) fx.sparkle(this.pos.clone().setY(1 + Math.random() * 2));
     }
@@ -561,13 +621,24 @@ export class Kart {
   }
 
   syncMesh(dt, steer = 0) {
-    const lift = this.carpetT > 0 ? 0.8 + Math.sin(performance.now() / 150) * 0.15 : 0;
+    // علاء الدين يحلّق عالياً على بساطه
+    const fly = this.powT > 0 && this.char === 6;
+    this.flyVis = (this.flyVis || 0) + ((fly ? 3 : 0) - (this.flyVis || 0)) * Math.min(1, dt * 4 || 1);
+    const lift = (this.carpetT > 0 && !fly ? 0.8 + Math.sin(performance.now() / 150) * 0.15 : 0) + (this.flyVis > 0.02 ? this.flyVis + Math.sin(performance.now() / 260) * 0.15 * this.flyVis / 3 : 0);
+    const sz = this.size;
+    if (sz !== this.sizeVis) {
+      this.sizeVis = Math.abs(sz - this.sizeVis) < 0.01 ? sz : this.sizeVis + (sz - this.sizeVis) * Math.min(1, dt * 7 || 1);
+      this.mesh.scale.setScalar(this.sizeVis); this.shadow.scale.setScalar(this.sizeVis); this.bulk = (this.sizeVis - 1) * 1.9;
+    }
+    if (this.ghoul !== !!this.ownCol) { if (this.ghoul) { this.ownCol = this.paint.color.clone(); this.paint.color.set(0x16481c); } else { this.paint.color.copy(this.ownCol); this.ownCol = null; } }
+    const wearNow = this.dmg / 3; this.wear.uDmg.value += (wearNow - this.wear.uDmg.value) * Math.min(1, dt * 10 || 1);
     const G = KART_GFX.ground;
     if (!this.owned || !dt) this.gy = G(this.pos.x, this.pos.z);
     this.mesh.position.set(this.pos.x, this.gy + this.y + lift, this.pos.z);
     // زاوية الانجراف تدخل وتخرج بسلاسة بدل القفز فوراً
     this.driftVis += ((this.drifting ? this.driftDir * 0.26 : 0) - this.driftVis) * Math.min(1, dt * 5 || 0);
-    this.mesh.rotation.y = this.heading + this.driftVis + this.spinAng;
+    this.whirl = this.powT > 0 && this.char === 1 ? (this.whirl || 0) + dt * 15 : 0; // رقصة الريح: دوران استعراضي حول المحور
+    this.mesh.rotation.y = this.heading + this.driftVis + this.spinAng + this.whirl;
     // ميل السيارة مع الأرض، وأثناء الطيران مع مسارها
     const ms = Math.sin(this.mesh.rotation.y), mc = Math.cos(this.mesh.rotation.y);
     const gp = -Math.atan2(G(this.pos.x + ms * 1.7, this.pos.z + mc * 1.7) - G(this.pos.x - ms * 1.7, this.pos.z - mc * 1.7), 3.4);
@@ -605,7 +676,7 @@ export class Kart {
       w.children[0].rotation.x = this.wheelRot;
       if (i < 2) w.rotation.y = steer * 0.35;
     });
-    this.carpetMesh.visible = this.carpetT > 0;
+    this.carpetMesh.visible = this.carpetT > 0 || this.flyVis > 0.3;
     if (this.carpetMesh.visible) {
       const a = this.carpetMesh.geometry.attributes.position;
       const tt = performance.now() / 120;
@@ -616,6 +687,9 @@ export class Kart {
     if (this.shieldMesh.visible) this.shieldMesh.material.uniforms.t.value = performance.now() / 1000 % 1000;
     const now = performance.now();
     if (this.genieT > 0) this.paint.emissive.setHex(Math.sin(now / 70) > 0 ? 0x7a5a00 : 0x2a0a4a);
+    else if (this.ghoul) this.paint.emissive.setRGB(0.01, 0.07 + Math.sin(now / 260) * 0.05, 0.01);
+    else if (this.powT > 0) this.paint.emissive.setRGB(0.2 + Math.sin(now / 90) * 0.1, 0.13, 0.02);
+    else if (this.sleepT > 0) this.paint.emissive.setRGB(0.08, 0.02, 0.2);
     else this.paint.emissive.setHex(0x000000);
     // الحرس الدوّار
     this.orbitMesh.visible = this.orbit > 0;

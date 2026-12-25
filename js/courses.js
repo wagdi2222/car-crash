@@ -308,6 +308,17 @@ export const COURSES = [
     },
   },
   {
+    id: 'pitch', kind: 'arena', only: 'ball', layout: 'pitch', shape: 'rect', hw: 118, hd: 74, name: 'ملعب النخيل', place: 'ملعب عشبي بين المدرجات', icon: '⚽',
+    desc: 'ملعب مفتوح بمرميين ومدرجات تهتف لك. ادفع الكرة العملاقة إلى مرمى الخصم!', card: ['#3f9a3a', '#1a5a6a'],
+    theme: {
+      sky: { top: [0.16, 0.4, 0.8], mid: [0.52, 0.76, 0.95], hor: [0.98, 0.9, 0.75], sun: [0.4, 0.62, -0.6], sunCol: [1.0, 0.97, 0.88] },
+      fog: [0xe8dcc0, 220, 1200],
+      hemi: [0xffffff, 0x8a9a5a, 1.25], sun: [0xfff4dc, 1.9],
+      ground: { base: '#dfc088', a: 'rgba(255,240,200,0.2)', b: 'rgba(150,110,50,0.12)', ripple: 'rgba(170,120,50,0.12)' },
+      dunes: 0xd9a860,
+    },
+  },
+  {
     // عالم جولة المغامرات: لا يظهر بين ساحات المعركة
     id: 'tales', kind: 'arena', hidden: true, layout: 'tales', shape: 'circle', R: 385, name: 'أرض الحكايات', place: 'عالم مفتوح', icon: '🧭',
     desc: 'قرية وواحة وآثار ووادٍ ومرسى ومغارة، تتجول بينها بحرية.', card: ['#e0a040', '#5a2a7a'],

@@ -139,6 +139,12 @@ function projMesh(type) {
     blade.add(hilt);
     blade.position.y = 0.2;
     g.add(blade);
+  } else if (type === 'wave') {
+    // موجة سندباد: صفحة ماء منحنية بزبد أبيض في أعلاها
+    const wg = new THREE.CylinderGeometry(3.4, 3.4, 15, 18, 1, true, -0.2, 2.3); wg.rotateZ(Math.PI / 2);
+    const m = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ color: 0x1f8fd0, transparent: true, opacity: 0.82, roughness: 0.15, side: THREE.DoubleSide, emissive: 0x0a3a5a })); m.position.y = 0.2; g.add(m);
+    const foam = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x556066 });
+    for (let i = 0; i < 15; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.55 + (i % 3) * 0.18, 7, 5), foam); f.position.set(-7 + i, 3.3 + (i % 2) * 0.3, 0.9 + (i % 3) * 0.3); g.add(f); }
   } else if (type === 'fake') {
     const m = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshLambertMaterial({ map: boxTexture(true), emissive: 0x3a1400, transparent: true, opacity: 0.92 }));
     m.position.y = 0.4; m.rotation.set(0.5, 0, 0.5);
@@ -280,6 +286,14 @@ export class Projectiles {
         if (Math.random() < 0.5) this.fx.spark(p.pos.clone(), 0xdfe7ff);
         if (p.age > 4) gone.push(p.id);
       }
+      if (p.type === 'wave') {
+        // تتبع الطريق في السباق، وتسير مستقيمة في الساحة
+        if (this.track.kind === 'race') { const n = this.track.nearest(p.pos, p.idx), pt = this.track.points[(n.i + 7) % this.track.N]; p.idx = n.i; let d = Math.atan2(pt.x - p.pos.x, pt.z - p.pos.z) - p.h; d = Math.atan2(Math.sin(d), Math.cos(d)); p.h += Math.max(-2.4 * dt, Math.min(2.4 * dt, d)); }
+        p.pos.x += Math.sin(p.h) * 60 * dt; p.pos.z += Math.cos(p.h) * 60 * dt; p.pos.y = 0;
+        p.mesh.rotation.y = p.h; p.mesh.scale.set(1, Math.min(1, p.age * 4, (3 - p.age) * 3) || 0.01, 1);
+        for (let q = 0; q < 3; q++) { const s = (Math.random() - 0.5) * 14; this.fx.norm.add(p.pos.x + Math.cos(p.h) * s, 2.5 + Math.random() * 1.6, p.pos.z - Math.sin(p.h) * s, Math.sin(p.h) * 24, 3, Math.cos(p.h) * 24, 0xe6f7ff, 0.5, 0.8, { grav: 14, op: 0.8 }); }
+        if (p.age > 2.9) { this.remove(p.id, false); continue; }
+      }
       if (p.type === 'dagger') {
         if (!p.ret && this.track.blocked(p.pos, p)) p.ret = true;
       } else if (p.type === 'missile' && p.target) {
@@ -299,7 +313,8 @@ export class Projectiles {
       if (this.friend && this.friend(p.owner, kart)) continue;
       if (p.owner === kart.id && (p.type === 'dagger' || p.age < (p.type === 'oil' || p.type === 'fake' ? 1.2 : 0.8))) continue;
       if (p.type === 'meteor' && p.pos.y > 3) continue;
-      const r = (p.type === 'meteor' ? 4.5 : p.type === 'oil' || p.type === 'jar' || p.type === 'fake' ? 2.6 : 2.2) + (kart.bulk || 0);
+      if (p.type === 'wave' && ((p.done && p.done.has(kart.id)) || p.owner === kart.id)) continue;
+      const r = (p.type === 'wave' ? 6.5 : p.type === 'meteor' ? 4.5 : p.type === 'oil' || p.type === 'jar' || p.type === 'fake' ? 2.6 : 2.2) + (kart.bulk || 0);
       const dx = p.pos.x - kart.pos.x, dz = p.pos.z - kart.pos.z;
       const dy = p.type === 'missile' ? Math.abs(kart.y + 1 - p.pos.y) : kart.y;
       if (dx * dx + dz * dz < r * r && dy < 3) return p;

@@ -28,17 +28,31 @@ export const progress = {
   // جولة المغامرات: المهمات المنجزة والكنوز المكتشفة
   tales: { done: (P.t && Array.isArray(P.t.d) ? P.t.d : []).filter((x) => typeof x === 'string'), chests: arr(P.t && P.t.c, 40), seen: !!(P.t && P.t.i) },
   stars: P.s && typeof P.s === 'object' ? P.s : {},
+  // تطوير السيارة [المحرك، الإطارات]، وعدّادات الإنجازات، واللقب، والممرات السرية المكتشفة
+  up: [0, 1].map((i) => (P.u && Number.isInteger(P.u[i]) ? Math.max(0, Math.min(3, P.u[i])) : 0)),
+  stats: P.a && typeof P.a === 'object' && !Array.isArray(P.a) ? P.a : {}, title: Number.isInteger(P.ti) ? P.ti : 0,
+  cuts: (Array.isArray(P.k) ? P.k : []).filter((x) => typeof x === 'string'),
 };
 if (progress.paints.has(P.sp)) progress.paint = P.sp;
 if (progress.flames.has(P.sf)) progress.flame = P.sf;
 if (progress.rides.has(P.sb)) progress.ride = P.sb;
 export function save() {
   const g = progress;
-  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, b: [...g.rides], sb: g.ride, c: g.cups, r: g.records, s: g.stars, t: { d: g.tales.done, c: g.tales.chests, i: g.tales.seen ? 1 : 0 } }));
+  localStorageSet('rimal-prog', JSON.stringify({ w: g.wallet, p: [...g.paints], f: [...g.flames], sp: g.paint, sf: g.flame, b: [...g.rides], sb: g.ride, c: g.cups, r: g.records, s: g.stars, t: { d: g.tales.done, c: g.tales.chests, i: g.tales.seen ? 1 : 0 }, u: g.up, a: g.stats, ti: g.title, k: g.cuts }));
 }
 export const skin = () => [progress.paint, progress.flame, progress.ride];
 // ما يصل من الشبكة يُتحقق منه قبل استخدامه
 export const cleanSkin = (s) => (Array.isArray(s) ? [PAINTS[s[0]] ? s[0] | 0 : 0, FLAMES[s[1]] ? s[1] | 0 : 0, RIDES[s[2]] ? s[2] | 0 : 0] : [0, 0, 0]);
+// تطوير صغير بثلاثة مستويات. يعمل في اللعب الفردي فقط حتى يبقى اللعب مع الأصدقاء عادلاً
+export const UPS = [
+  { icon: '⚙️', name: 'المحرك', text: 'سرعة قصوى وتسارع أعلى قليلاً', price: [120, 260, 480] },
+  { icon: '🛞', name: 'الإطارات', text: 'أسرع على الرمل وأثبت تحت المطر', price: [100, 220, 420] },
+];
+export function upgrade(i) {
+  const lv = progress.up[i], c = UPS[i].price[lv];
+  if (lv >= 3 || progress.wallet < c) return false;
+  progress.wallet -= c; progress.up[i]++; save(); return true;
+}
 export function earn(n) { progress.wallet += n; save(); }
 export function buy(kind, i) {
   const list = { paint: PAINTS, flame: FLAMES, ride: RIDES }[kind], own = progress[kind + 's'];

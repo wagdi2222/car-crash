@@ -75,7 +75,12 @@
       <div id="paints" class="swatches"></div>
       <div class="label">لهب العوادم</div>
       <div id="flames" class="swatches"></div>
+      <div class="label">تطوير السيارة 🔧</div>
+      <div id="ups" class="ups"></div>
       <p id="shop-tip" class="ctl-tip">اجمع الدنانير من الطريق ومن الفوز في السباقات لتفتح هياكل وألواناً جديدة.</p>
+      <div class="label">الإنجازات والألقاب 🏅 <b id="feat-n"></b></div>
+      <p class="ctl-tip">اضغط على إنجاز مكتمل ليصبح لقبك، ويراه أصدقاؤك تحت اسمك.</p>
+      <div id="feats" class="feats"></div>
       <button id="garage-back" class="btn big gold wide">تم ✓</button>
     </div>
     <div class="wallet"><i class="coin"></i><b class="wallet-n">٠</b></div>
@@ -196,6 +201,7 @@
           <li><kbd>←</kbd> <kbd>→</kbd> أو <kbd>A</kbd> <kbd>D</kbd> توجيه</li>
           <li><kbd>مسافة</kbd> أو <kbd>Shift</kbd> قفزة وانجراف (اضغط مع التوجيه في المنعطف)</li>
           <li><kbd>F</kbd> / <kbd>Enter</kbd> استخدام السلاح — مع <kbd>↓</kbd> للرمي للخلف</li>
+          <li><kbd>E</kbd> القدرة الخاصة — والأرقام <kbd>1</kbd> إلى <kbd>6</kbd> للتعابير السريعة</li>
           <li><kbd>Esc</kbd> / <kbd>P</kbd> أو زر ⏸ إيقاف مؤقت وتغيير الإعدادات (في اللعب الجماعي يتوقف الجميع)</li>
           <li>على الجوال في المعارك: البنزين يدوي بزر ▲ (يمكن جعله تلقائياً من الإعدادات)</li>
         </ul>
@@ -205,6 +211,16 @@
         <p>استمر في الانجراف حتى يتغير لون الشرر: <span class="c1">أزرق</span> ← <span class="c2">برتقالي</span> ← <span class="c3">بنفسجي</span>، ثم أفلت الزر لتنطلق كالبرق! اضغط البنزين قبل كلمة "انطلق" بلحظة لتحصل على انطلاقة توربو.</p>
         <h3>التلال والقفزات والحيل ✨</h3>
         <p>تبطئ السيارة صعوداً وتسرع نزولاً، وتطير فوق القمم والمنحدرات المخططة. وأنت في الهواء اضغط <b>انجراف</b> لتؤدي حيلة، فتنطلق بدفعة عند الهبوط.</p>
+        <h3>القدرة الخاصة ⚡</h3>
+        <p>لكل متسابق قدرة وحده يملكها. يمتلئ العدّاد بالانجراف والحيل وإصابة الخصوم، وحين يضيء اضغط زره (أو <kbd>E</kbd>). تجد وصف قدرة كل متسابق في المرآب.</p>
+        <h3>الطقس والممرات السرية 🌧️🗝️</h3>
+        <p>قد يبدأ المطر أو عاصفة رملية أو ثلجية وسط السباق، فيقل تماسك الإطارات وتضعف الرؤية: خفّف السرعة في المنعطفات. وفي كل حلبة سباق باب خشبي قديم عليه نجمة، مخفي في السور: اخترقه لتدخل ممراً مختصراً فيه صخور ودنانير!</p>
+        <h3>كرة السيارات ⚽</h3>
+        <p>في «معركة» اختر «كرة»: فريقان وكرة عملاقة ومرميان. ادفع الكرة بسيارتك أو اقذفها بأسلحتك. أول فريق يسجّل ٥ أهداف يفوز، وعند التعادل دقيقة للهدف الذهبي.</p>
+        <h3>الوحش 👹</h3>
+        <p>أحدكم يصير وحشاً بسيارة ضخمة ثم ينتقل الدور. الوحش: +٢ لكل من يمسكه. البقية: +١ لكل إصابة في الوحش، و+٢ لمن ينجو الدور كله دون أن يُمسك، و+٣ لمن يهزمه (٨ إصابات). الأعلى نقاطاً يفوز.</p>
+        <h3>التطوير والألقاب 🔧🏅</h3>
+        <p>طوّر المحرك والإطارات من المرآب بالدنانير (يعمل في اللعب الفردي فقط حتى يبقى اللعب مع الأصدقاء عادلاً). وكل إنجاز تكمله يعطيك لقباً يظهر لأصدقائك ودنانير إضافية.</p>
         <h3>جولة المغامرات 🧭</h3>
         <p>عالم مفتوح تتجول فيه بحرية. اتبع السهم والأعمدة الذهبية، واقترب من صاحب المهمة ليكلّمك. كل مهمة تعيد فانوساً، ومع الفوانيس السبعة تُفتح مغارة الغول. حين يقفز الغول ويحمرّ ما تحته، اضغط <b>انجراف</b> لتقفز فوق موجته. وابحث عن ١٢ كنزاً مخفياً! يُحفظ تقدّمك تلقائياً.</p>
         <h3>السحب الهوائي 💨</h3>
@@ -255,6 +271,9 @@
     </div>
   </section>
 
+  <!-- لون الجو أثناء المطر والعواصف -->
+  <div id="wx" class="wx"></div>
+
   <!-- واجهة السباق -->
   <div id="hud" class="hud hidden">
     <div class="top">
@@ -264,7 +283,7 @@
         <div class="subrow"><div id="time" class="time"></div><div id="coins" class="coins"><i class="coin"></i><b>٠</b></div></div>
         <div id="goal" class="goal hidden"></div>
       </div>
-      <div class="itemwrap"><div id="item" class="item"></div><div id="prot" class="prot"></div></div>
+      <div class="itemwrap"><div id="item" class="item"></div><div id="prot" class="prot"></div><div id="pow" class="powm"><span></span><kbd>E</kbd></div></div>
     </div>
     <ol id="standings" class="standings"></ol>
     <div id="teambar" class="teambar hidden"></div>
@@ -279,6 +298,8 @@
     <div id="storm" class="stormfx"></div>
     <div id="boostfx" class="boostfx"></div>
     <button id="pause" class="iconbtn quit" title="إيقاف مؤقت">⏸</button>
+    <button id="emo" class="iconbtn emo" title="تعابير سريعة">😊</button>
+    <div id="emolist" class="emolist hidden"></div>
   </div>
   <button id="mute" class="iconbtn mute" title="الصوت">🔊</button>
 
@@ -310,6 +331,7 @@
       <button id="tc-right" class="tbtn">▶</button>
     </div>
     <div class="tright">
+      <button id="tc-pow" class="tbtn tpow powm"><span></span></button>
       <button id="tc-fire" class="tbtn fire">🎯</button>
       <button id="tc-gas" class="tbtn gas">▲</button>
       <button id="tc-brake" class="tbtn small">▼</button>

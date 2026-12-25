@@ -219,6 +219,8 @@ export class FX {
     for (let i = 0; i < 12 && this.bits.length < 90; i++) this.bits.push({ g: FXG.at(p.x, p.z), x: p.x, y: p.y, z: p.z, vx: rnd(18), vy: 5 + Math.random() * 9, vz: rnd(18), a: Math.random() * 6, w: rnd(24), s: 0.5 + Math.random() * 1.1, t: 1.6 + Math.random(), c: i % 3 ? 0x2c2622 : color });
     this.ring(p, color, 8);
   }
+  // قطع تتطاير من السيارة المصابة بلون طلائها
+  scrap(p, color, n = 5) { for (let i = 0; i < n && this.bits.length < 90; i++) this.bits.push({ g: FXG.at(p.x, p.z), x: p.x, y: 1.1 + (p.y || 0), z: p.z, vx: rnd(15), vy: 5 + Math.random() * 7, vz: rnd(15), a: Math.random() * 6, w: rnd(24), s: 0.4 + Math.random() * 0.7, t: 1.8 + Math.random(), c: i % 3 ? color : 0x2c2622 }); }
   ring(p, color, size) {
     const r = this.rings.reduce((a, b) => (b.t > a.t ? b : a));
     r.t = 0; r.size = size; r.m.position.set(p.x, FXG.at(p.x, p.z) + 0.3, p.z); r.m.material.uniforms.c.value.set(color).multiplyScalar(1.8); r.m.visible = true;

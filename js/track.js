@@ -1,6 +1,7 @@
 // حلبة السباق: منحنى مغلق + الطريق + بيئة المكان وديكوره
 import * as THREE from '../lib/three.module.min.js';
 import { rng, canvasTex, textTexture, Builder } from './scenery.js';
+import { Cut } from './cuts.js';
 import { HeightField, roadHeights } from './terrain.js';
 import { PLACES } from './places.js';
 import { U, kinded, tiered, skyMaterial, waterMat, horizonTerrain } from './gfx.js';
@@ -88,10 +89,13 @@ export class Track {
     // التضاريس: ارتفاع الطريق والأرض المحيطة به
     this.H = roadHeights(course.hills, this.N);
     const sc = this.theme.scenery;
-    this.field = new HeightField(this, this.H, LIMIT + 4, { dunes: this.theme.rough || (sc === 'desert' ? 3.2 : sc === 'canyon' ? 2.5 : sc === 'mountain' ? 5 : 0), low: this.theme.water ? -2.5 : -1 });
+    this.cut = new Cut(this, LIMIT); // الممر السري
+    this.field = new HeightField(this, this.H, LIMIT + 4, { cut: this.cut.ok ? this.cut : null, dunes: this.theme.rough || (sc === 'desert' ? 3.2 : sc === 'canyon' ? 2.5 : sc === 'mountain' ? 5 : 0), low: this.theme.water ? -2.5 : -1 });
     this.env = buildEnvironment(this.group, scene, this.theme, seed);
     this.sandMat = kinded(new THREE.MeshLambertMaterial({ color: this.theme.ground.base, side: THREE.DoubleSide }), 'sand');
+    this.wallGaps = [];
     this.buildRoad();
+    this.cut.build(this.group, this.wallGaps);
     this.buildStartGate();
     this.buildFestival();
     this.buildPads();
@@ -141,15 +145,18 @@ export class Track {
     return { i: best, lat, dist: Math.sqrt(bd) };
   }
 
-  surface(pos, hint) {
+  surface(pos, hint, k) {
+    if (k && k.cutJ >= 0) return { i: hint, offroad: false };
     const n = this.nearest(pos, hint);
     return { i: n.i, offroad: Math.abs(n.lat) > ROAD_W / 2 + 2.2 };
   }
 
   // إبقاء السيارة داخل الحدود
   bound(k) {
+    if (k.cutJ >= 0) { const c = this.cut.bound(k); if (c) return c; }
     const n = this.nearest(k.pos, k.idx);
     let wall = false;
+    if (Math.abs(n.lat) > LIMIT && !k.bot && this.cut.enter(k)) return this.cut.bound(k) || { i: n.i, wall: false };
     if (Math.abs(n.lat) > LIMIT) {
       const r = this.rights[n.i];
       const over = n.lat - Math.sign(n.lat) * LIMIT;
@@ -158,6 +165,7 @@ export class Track {
       const sg = Math.sign(n.lat);
       const into = (Math.sin(k.heading) * r.x + Math.cos(k.heading) * r.z) * sg;
       if (into > 0) {
+        k.wallV = into * Math.abs(k.speed);
         const t = this.tangents[n.i];
         const ta = Math.atan2(t.x, t.z);
         let d = ta - k.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -172,7 +180,7 @@ export class Track {
   blocked(pos, obj) {
     const n = this.nearest(pos, obj.idx);
     obj.idx = n.i;
-    return Math.abs(n.lat) > LIMIT + 1;
+    return Math.abs(n.lat) > LIMIT + 1 && !this.cut.inside(pos.x, pos.z);
   }
 
   spawn(slot) {
@@ -190,7 +198,9 @@ export class Track {
       const d = (p.x - x) ** 2 + (p.z - z) ** 2;
       if (d < bd) bd = d;
     }
-    return Math.sqrt(bd);
+    bd = Math.sqrt(bd);
+    // الديكور يبتعد عن الممر السري أيضاً
+    return this.cut.ok ? Math.min(bd, this.cut.near(x, z).d + LIMIT - 9) : bd;
   }
 
   // موضع عشوائي بجانب الطريق (للديكور)
@@ -216,7 +226,7 @@ export class Track {
   }
 
   // شريط على طول المسار بين إزاحتين جانبيتين (بارتفاعين مختلفين إن لزم)، مع إحداثيات نسيج بالأمتار
-  ribbon(a, b, y, mat, y2 = y, tile = 4) {
+  ribbon(a, b, y, mat, y2 = y, tile = 4, on = null) {
     const N = this.N, pos = [], idx = [], uv = [];
     let v = 0;
     for (let i = 0; i <= N; i++) {
@@ -224,7 +234,7 @@ export class Track {
       if (i > 0) v += this.points[(i - 1) % N].distanceTo(p) / tile;
       pos.push(p.x + r.x * a, y + this.H[k], p.z + r.z * a, p.x + r.x * b, y2 + this.H[k], p.z + r.z * b);
       uv.push(0, v, 1, v);
-      if (i < N) { const q = i * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+      if (i < N && (!on || on(i))) { const q = i * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -291,6 +301,13 @@ export class Track {
     wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
     const wallMat = new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.DoubleSide });
     const capMat = new THREE.MeshLambertMaterial({ color: th.wall.top, side: THREE.DoubleSide });
+    // فتحتا الممر السري في الجدار
+    const gap = (i, s) => { const p = this.points[i % N], r = this.rights[i % N]; return this.cut.ok && this.cut.gap(p.x + r.x * (LIMIT + 1.5) * s, p.z + r.z * (LIMIT + 1.5) * s); };
+    for (const s of [-1, 1]) for (let i = 0, from = -1; i <= N; i++) {
+      const g = i < N && gap(i, s), W = (k) => { const p = this.points[(k + N) % N], r = this.rights[(k + N) % N]; return new THREE.Vector3(p.x + r.x * (LIMIT + 1.4) * s, 0, p.z + r.z * (LIMIT + 1.4) * s); };
+      if (g && from < 0) from = i; else if (!g && from >= 0) { this.wallGaps.push([W(from - 1), W(i)]); from = -1; }
+    }
+    const solid = (i, s) => !gap(i, s) && !gap(i + 1, s);
     for (const s of [-1, 1]) {
       for (const off of [1, 2.1]) {
         const wp = [], wu = [], wi = [];
@@ -301,7 +318,7 @@ export class Track {
           const x = p.x + r.x * (LIMIT + off) * s, z = p.z + r.z * (LIMIT + off) * s;
           wp.push(x, this.H[k] - 2.5, z, x, this.H[k] + 1.7, z);
           wu.push(u, -1.47, u, 1);
-          if (i < N) { const a = i * 2; wi.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+          if (i < N && solid(i, s)) { const a = i * 2; wi.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
         }
         const wg = new THREE.BufferGeometry();
         wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
@@ -311,7 +328,7 @@ export class Track {
         const wm = new THREE.Mesh(wg, wallMat); wm.userData.h = true;
         this.group.add(wm);
       }
-      this.ribbon((LIMIT + 0.8) * s, (LIMIT + 2.3) * s, 1.75, capMat);
+      this.ribbon((LIMIT + 0.8) * s, (LIMIT + 2.3) * s, 1.75, capMat, 1.75, 4, (i) => solid(i, s));
     }
   }
 

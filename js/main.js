@@ -23,12 +23,17 @@ import { STAGES, GOALS, MAX_STARS, starsOf, totalStars, isOpen, nextStage, starR
 import { Hazards } from './hazards.js';
 import { Adventure, QUESTS, LANTERNS, CHESTS, questDone, questOpen, lanternCount } from './adventure.js';
 import { OWN_BODY } from './cars.js';
-import { progress, RIDES, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
+import { Powers, POWERS, Emotes, EMOTES } from './powers.js';
+import { FEATS, featDone, featCount, myTitle, titleText, cleanTitle, count, flush } from './feats.js';
+import { Ball, Monster, GOALS_TO_WIN, GHOUL_HP } from './modes.js';
+import { Weather, rollWeather, cleanWeather } from './weather.js';
+import { UPS, upgrade, save, progress, RIDES, CUPS, CUP_POINTS, PRIZE, skin, cleanSkin, earn, buy, cupResult, GhostRec, ghostAt, loadGhost, saveGhost } from './progress.js';
 
 const LAPS = 3;
 const INTRO = 5.4; // مدة اللقطة الافتتاحية بالثواني
 const BATTLE_TIME = 180; // مدة المعركة بالثواني
 const CAPS_TO_WIN = 5; // عدد مرات إيصال الراية للفوز
+const BMODES = ['points', 'lives', 'flag', 'ball', 'monster'];
 const POINTS_TO_WIN = 10; // نمط النقاط: أول من يصيب ١٠ مرات يفوز (والفريق ١٥)
 const TEAM_POINTS_TO_WIN = 15;
 const LIVES = 3, MAX_LIVES = 5; // في مراحل النجاة للاعب خمس أرواح لأن الجميع يقصده
@@ -102,6 +107,8 @@ const fx = new FX(scene);
 const projs = new Projectiles(scene, null, fx);
 const stage = new Stage(scene, camera, fx);
 let coins = null, hazards = null;
+const weather = new Weather(scene, renderer), emotes = new Emotes(scene);
+let MODE = null; // الكرة أو الوحش
 
 function loadCourse(id) {
   const c = courseById(id);
@@ -213,7 +220,7 @@ const S = {
   gspeed: ['slow', 'normal', 'fast'].includes(localStorageGet('rimal-gspeed')) ? localStorageGet('rimal-gspeed') : 'normal',
   // خيارات اللعب: فرق، ونوع المعركة (أرواح أو اخطف الراية)
   teams: localStorageGet('rimal-teams') === '1',
-  bmode: ['points', 'lives', 'flag'].includes(localStorageGet('rimal-bmode')) ? localStorageGet('rimal-bmode') : 'points',
+  bmode: BMODES.includes(localStorageGet('rimal-bmode')) ? localStorageGet('rimal-bmode') : 'points',
   cur: { teams: false, bmode: 'lives' }, // خيارات السباق الجاري
   paused: false, resumeT: 0, pauseBy: '',
   racing: false, // هل يجري سباق في الغرفة (للمضيف)
@@ -235,6 +242,8 @@ const myId = () => (S.solo ? 'me' : net.id);
 // مرحلة الرحلة الجارية، وهل الجولة ضد الوقت (وحدها أو ضمن مرحلة)
 const stageNow = () => (S.solo && !S.demo && S.run.type === 'stage' ? S.run.st : null);
 const isTime = () => S.solo && (S.run.type === 'time' || (S.run.type === 'stage' && S.run.st.goal === 'time'));
+const isBall = () => isBattle() && S.cur.bmode === 'ball';
+const isMon = () => isBattle() && S.cur.bmode === 'monster';
 const isFlag = () => isBattle() && S.cur.bmode === 'flag';
 const GSPEED = { slow: 0.65, normal: 0.8, fast: 1 };
 // سرعة المعركة ثابتة وهادئة للجميع حتى ترى خصمك وتصوّب عليه
@@ -242,11 +251,20 @@ const BATTLE_SPEED = 0.45;
 const matchSpeed = () => (courseById(S.courseId).kind === 'arena' ? BATTLE_SPEED : GSPEED[S.cur.gspeed] || GSPEED.normal);
 const isPoints = () => isBattle() && S.cur.bmode === 'points';
 // زميلان في الفريق نفسه؟ (الأسلحة لا تصيب الزملاء)
-const sameTeam = (a, b) => a && b && a !== b && ((S.cur.teams && a.team >= 0 && a.team === b.team) || (!!a.gang && a.gang === b.gang));
+const sameTeam = (a, b) => a && b && a !== b && ((S.cur.teams && a.team >= 0 && a.team === b.team) || (!!a.gang && a.gang === b.gang) || (isMon() && !a.ghoul && !b.ghoul));
 projs.friend = (ownerId, kart) => sameTeam(S.karts.get(ownerId), kart);
 const isAuth = () => S.solo || net.isHost; // من يدير حالة الراية
 // رسائل السباق لا تُرسل في وضع العرض التجريبي أو اللعب الفردي
 const rsend = (msg) => { if (!S.solo && !S.demo) net.send(msg); };
+// عدّاد الإنجازات
+function stat(key, n = 1) {
+  if (S.demo) return;
+  count(key, n).forEach((f, i) => { setTimeout(() => { toast(`🏅 إنجاز جديد: ${f.icon} ${f.name} (+${AR(f.d)})`, 3400); audio.play('lap'); showWallet(); }, 900 + i * 3500); });
+}
+addEventListener('pagehide', flush);
+const powers = new Powers({ S, fx, audio, projs, isBattle, sameTeam, rsend, stat, toast: (...a) => toast(...a), showMsg: (...a) => showMsg(...a), spawnProj: (d) => spawnProj(d), onHit: (...a) => onHitLocal(...a) });
+const modeLinks = () => ({ S, scene, fx, audio, projs, rsend, stat, soundAt, showMsg, toast, track: () => track, auth: () => S.demo || isAuth() });
+function emote(i) { const k = S.me; if (!k || S.demo || S.adv || !emotes.show(k, i)) return; audio.play('click'); rsend({ t: 'ev', k: 'emo', id: k.id, i }); }
 
 // ---------- السباق ----------
 function clearRace() {
@@ -257,6 +275,8 @@ function clearRace() {
   S.karts.clear(); S.ais.clear(); S.me = null;
   for (const id of [...projs.list.keys()]) projs.remove(id, false);
   lockMark.visible = false;
+  if (MODE) { MODE.dispose(); MODE = null; }
+  emotes.clear(); weather.stop(); KART_TUNE.grip = 1; $('emolist').classList.add('hidden');
   fx.clear();
   if (FLAG) { scene.remove(FLAG.group); disposeGroup(FLAG.group); FLAG = null; }
   if (coins) coins.reset();
@@ -276,17 +296,19 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
   clearRace();
   loadCourse(courseId);
   S.demo = demo;
-  S.cur = demo ? { teams: false, bmode: 'lives', gspeed: 'normal' } : (opts || { teams: S.teams, bmode: S.bmode, gspeed: S.gspeed });
+  S.cur = demo ? { teams: courseById(courseId).only === 'ball', bmode: courseById(courseId).only || 'lives', gspeed: 'normal' } : (opts || { teams: S.teams, bmode: S.bmode, gspeed: S.gspeed });
   // المعارك أبطأ قليلاً حتى ترى خصمك وتصوّب عليه
   KART_TUNE.speed = courseById(courseId).kind === 'arena' ? BATTLE_SPEED : GSPEED[S.cur.gspeed] || GSPEED.normal;
-  if (isFlag()) S.cur.teams = true; // اخطف الراية لعبة فرق دائماً
+  if (isFlag() || isBall()) S.cur.teams = true; // اخطف الراية والكرة لعبتا فرق دائماً
+  if (isMon()) S.cur.teams = false;
   S.ended = false;
   S.battleT = BATTLE_TIME;
   const mine = myId();
   roster.forEach((r, slot) => {
     const isMe = !demo && r.id === mine;
     const owned = isMe || (r.bot && (S.solo || net.isHost));
-    const k = new Kart(scene, { id: r.id, name: r.name, char: r.char, owned, bot: !!r.bot, skin: cleanSkin(r.skin) });
+    const k = new Kart(scene, { id: r.id, name: r.name, char: r.char, owned, bot: !!r.bot, skin: cleanSkin(r.skin), title: titleText(cleanTitle(r.title)) });
+    if (isMe && S.solo) k.up = [...progress.up]; // التطوير للعب الفردي فقط
     k.place(track, slot, roster.length);
     k.lives = isMe && stageNow() && S.run.st.goal === 'lives' ? MAX_LIVES : LIVES;
     if (S.cur.teams) k.setTeam(r.team >= 0 ? r.team : slot % 2);
@@ -298,7 +320,12 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     else if (!demo && courseById(courseId).kind === 'arena') addMarker(k);
   });
   if (isFlag()) setupFlag();
+  if (isBall()) MODE = new Ball(modeLinks()); else if (isMon()) MODE = new Monster(modeLinks());
   const adv = !demo && S.solo && S.run.type === 'adv';
+  powers.on = !demo && !adv && !isTime();
+  if (track.cut) track.cut.open = !isTime();
+  weather.seen = false;
+  if (!demo && track.kind === 'race' && !isTime()) weather.start(track, S.solo ? rollWeather(S.run.type === 'stage' ? 0.4 : 0.7) : cleanWeather(S.cur.wx));
   S.countdown = demo || adv ? 0.01 : 3.9;
   S.started = false; S.raceT = 0; S.revT = 0; S.lastLap = 1;
   S.resultsShown = false;
@@ -407,13 +434,17 @@ function updateCoins(k) {
   if (!c) return;
   k.coins = Math.min(MAX_COINS, k.coins + 1);
   fx.coin(c);
-  if (k === S.me) { S.got++; audio.play('coin'); if (S.adv) { earn(1); showWallet(); } }
+  if (k === S.me) { S.got++; stat('coin'); audio.play('coin'); if (S.adv) { earn(1); showWallet(); } }
 }
 
 // مكافأة نهاية الجولة: دنانير المركز + ما جُمع من الطريق
 function grant(place, extra = 0, label = '') {
   if (S.rewarded) return;
   S.rewarded = true;
+  stat('play'); if (!S.solo) stat('online');
+  if (place === 0 && S.karts.size > 1) stat(isBattle() ? 'bwin' : 'win');
+  if (place >= 0 && place < 3 && !isBattle() && weather.seen) stat('rain');
+  setTimeout(flush, 50);
   const sg = stageNow();
   if (sg) {
     S.run.stars = liveStars();
@@ -480,7 +511,8 @@ function botRoster(humans, count) {
 }
 
 function ranking() {
-  if (isPoints()) return [...S.karts.values()].sort((a, b) => (b.hits - a.hits) || (a.deaths - b.deaths));
+  if (isPoints() || isMon()) return [...S.karts.values()].sort((a, b) => (b.hits - a.hits) || (a.deaths - b.deaths));
+  if (isBall() && MODE) return [...S.karts.values()].sort((a, b) => (MODE.score[b.team] - MODE.score[a.team]) || (b.caps - a.caps) || (b.hits - a.hits));
   if (isFlag()) {
     return [...S.karts.values()].sort((a, b) => (FLAG.score[b.team] - FLAG.score[a.team]) || (b.caps - a.caps) || (b.hits - a.hits));
   }
@@ -536,7 +568,7 @@ function updateRace(dt) {
     if (S.countdown <= 0) {
       S.started = true;
       if (!S.demo && !S.adv) { showMsg('انطلق!', 'go'); audio.play('go'); }
-      if (me && S.revT > 0 && S.revT < 0.9) { me.boost(1.3); audio.play('boost'); toast('انطلاقة مثالية! 🔥'); }
+      if (me && S.revT > 0 && S.revT < 0.9) { me.boost(1.3); audio.play('boost'); toast('انطلاقة مثالية! 🔥'); stat('start'); }
       if (!S.demo && !S.adv) audio.cheer(2.2);
       if (!S.demo && hazards.cfg && hazards.on) setTimeout(() => { if (S.started && !S.demo && S.raceT < 8) toast(hazards.cfg.tip, 2600); }, 1500);
     }
@@ -545,7 +577,9 @@ function updateRace(dt) {
     S.raceT += dt;
     if (S.run.rec && me && !me.finished) S.run.rec.add(dt, me);
     if (S.ghost) updateGhost(dt);
+    weather.update(S.raceT, dt, S.quality === 'low', weatherSay); KART_TUNE.grip = weather.grip;
   }
+  if (input.emote >= 0) { emote(input.emote); input.emote = -1; }
 
   hazards.update(S.raceT, dt); if (me || arrFocus()) hazards.focus((me || arrFocus()).pos);
   let leaderProg = -Infinity;
@@ -563,17 +597,22 @@ function updateRace(dt) {
           ai.goal = flagGoal(k);
           const c = FLAG && FLAG.carrier && S.karts.get(FLAG.carrier);
           ai.chase = c && !sameTeam(c, k) && c !== k ? c : null;
-        }
+        } else if (MODE) ai.goal = MODE.botGoal(k, track);
         ki = S.started ? ai.think(dt, track, S.karts, leaderProg, boxes) : NOINPUT;
       } else ki = S.assist && S.started && !isBattle() ? assistSteer(k, inp) : inp;
       const ev = k.update(dt, ki, track, fx);
       if (k === me) onMyEvents(ev);
+      if (S.started) { powers.drive(k, ev, dt); if (k === me && inp.power) { if (!powers.use(k) && powers.on && k.pow < 1 && k.spinT <= 0 && !k.finished) toast(k.ghoul ? 'أنت الوحش الآن: امسكهم! 👹' : `اشحن قدرتك بالانجراف والإصابات (${AR(Math.round(k.pow * 100))}٪)`); } else if (k !== me) powers.bot(k, dt); }
+      if (ev.crash && k === me) fx.scrap(k.pos, k.color, 3);
       handleItems(k, ki, rank, dt);
       if (!isBattle()) checkLap(k);
       if (!k.bot && !S.demo) { updateCoins(k); if (!isBattle()) updateDraft(k, dt); }
     } else k.updateRemote(dt, fx);
   }
   if (isFlag()) updateFlag(dt);
+  if (MODE) MODE.update(dt);
+  powers.update(dt);
+  if (track.cut && track.cut.ok) updateCut(dt, me);
   if (isBattle() && S.started && !S.adv) checkBattleEnd(dt, rank);
 
   // تصادم السيارات
@@ -583,12 +622,15 @@ function updateRace(dt) {
       const a = arr[i], b = arr[j];
       if (a.out || b.out) continue;
       let dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d2 = dx * dx + dz * dz;
-      if (d2 > 34 || d2 < 1e-4) continue;
+      const sa = a.sizeVis, sb = b.sizeVis, min = 2.55 + (sa + sb - 2) * 1.3, far = 5.84 * Math.max(sa, sb);
+      if (d2 > far * far || d2 < 1e-4) continue;
+      // من يحلّق على بساطه يمر فوق الجميع
+      if (a.flyVis > 1.5 || b.flyVis > 1.5) continue;
       // كل سيارة ثلاث دوائر على طولها: لا تتداخل مقدمة سيارة مع مؤخرة أخرى
       { const X = dx, Z = dz, ax = Math.sin(a.heading), az = Math.cos(a.heading), bx = Math.sin(b.heading), bz = Math.cos(b.heading);
-        for (let p = -1.75; p < 2; p += 1.75) for (let q = -1.75; q < 2; q += 1.75) { const x = X + bx * q - ax * p, z = Z + bz * q - az * p, e = x * x + z * z; if (e < d2 && e > 1e-4) { d2 = e; dx = x; dz = z; } } }
-      if (d2 > 6.5) continue;
-      const d = Math.sqrt(d2), push = 2.55 - d, nx = dx / d, nz = dz / d;
+        for (let p = -1.75; p < 2; p += 1.75) for (let q = -1.75; q < 2; q += 1.75) { const x = X + bx * q * sb - ax * p * sa, z = Z + bz * q * sb - az * p * sa, e = x * x + z * z; if (e < d2 && e > 1e-4) { d2 = e; dx = x; dz = z; } } }
+      if (d2 > min * min) continue;
+      const d = Math.sqrt(d2), push = min - d, nx = dx / d, nz = dz / d;
       const wa = a.owned ? (b.owned ? 0.5 : 1) : 0, wb = b.owned ? (a.owned ? 0.5 : 1) : 0;
       a.pos.x -= nx * push * wa; a.pos.z -= nz * push * wa;
       b.pos.x += nx * push * wb; b.pos.z += nz * push * wb;
@@ -599,8 +641,7 @@ function updateRace(dt) {
       }
       // المارد يطيح بمن يلمسه
       if (sameTeam(a, b)) continue;
-      if (a.genieT > 0 && b.owned && b.genieT <= 0 && b.spinT <= 0 && b.hit('genie')) { onHitLocal(b, a.id, 'genie'); rsend({ t: 'ev', k: 'hit', v: b.id, by: a.id, real: true, w: 'genie' }); }
-      if (b.genieT > 0 && a.owned && a.genieT <= 0 && a.spinT <= 0 && a.hit('genie')) { onHitLocal(a, b.id, 'genie'); rsend({ t: 'ev', k: 'hit', v: a.id, by: b.id, real: true, w: 'genie' }); }
+      ram(a, b); ram(b, a);
     }
   }
 
@@ -611,9 +652,16 @@ function updateRace(dt) {
     if (!k.owned) continue;
     const p = projs.collide(k);
     if (!p) continue;
+    if (p.type === 'wave') {
+      // الموجة تكمل طريقها وتجرف غيرك، وتدفعك معها
+      (p.done = p.done || new Set()).add(k.id);
+      if (k.safe) continue;
+      if (k.hit('wave')) { k.px += Math.sin(p.h) * 46; k.pz += Math.cos(p.h) * 46; onHitLocal(k, p.owner, 'wave'); rsend({ t: 'ev', k: 'hit', v: k.id, by: p.owner, real: true, w: 'wave' }); } else if (k === me) audio.play('shield');
+      continue;
+    }
     if (k.amuletT > 0 && p.owner !== k.id) {
       // العين الزرقاء: تردّ الضربة صاروخاً على من أطلقها
-      k.amuletT = 0;
+      if (!(k.powT > 0 && k.char === 7)) k.amuletT = 0; // مرآة ياسمين تبقى حتى تنتهي مدتها
       projs.remove(p.id, true);
       rsend({ t: 'ev', k: 'hit', pid: p.id, v: k.id, by: p.owner, real: false });
       const att = S.karts.get(p.owner);
@@ -655,6 +703,7 @@ function updateRace(dt) {
     const d = Math.hypot(k.pos.x - camera.position.x, k.pos.z - camera.position.z);
     if (!k.openTop) k.seat.visible = d < 34; // السائق خلف الزجاج المظلل لا يُرى من بعيد
     if (k.label) k.label.visible = d > 16;
+    if (k.marker && k.ghoul !== k.ghoulMark) { k.ghoulMark = k.ghoul; k.marker.material.color.set(k.ghoul ? 0x55ff66 : 0xffffff); k.marker.scale.setScalar(k.ghoul ? 0.085 : 0.055); }
     if (k.marker) k.marker.visible = k.cloakT <= 0; // عباءة الإخفاء تخفي العلامة أيضاً
     // سيارة بين الكاميرا وسيارتك تُخفى حتى لا تحجب الرؤية
     const behindMe = me && k !== me && ((k.pos.x - me.pos.x) * Math.sin(me.heading) + (k.pos.z - me.pos.z) * Math.cos(me.heading)) < -1;
@@ -674,6 +723,12 @@ function updateRace(dt) {
 // وتصحح قليلاً حين يوجّه بنفسه. لا تتدخل أثناء الانجراف أو إذا كانت السيارة معاكسة للاتجاه
 function assistSteer(k, inp) {
   if (k.drifting || k.spinT > 0 || k.speed < 4) return inp;
+  if (k.cutJ >= 0) {
+    // في الممر السري: مساعدة خفيفة نحو وسطه، وتفادي الصخور عليك
+    const p = track.cut.p[Math.min(track.cut.n, k.cutJ + 6)]; let e = Math.atan2(p.x - k.pos.x, p.z - k.pos.z) - k.heading; e = Math.atan2(Math.sin(e), Math.cos(e));
+    if (Math.abs(e) > 1.3) return inp;
+    return { ...inp, steer: Math.abs(inp.steer) < 0.15 ? Math.max(-0.8, Math.min(0.8, e * 2)) : inp.steer };
+  }
   const n = track.nearest(k.pos, k.idx);
   const look = 8 + Math.floor(Math.max(0, k.speed) / 6);
   const i = (n.i + look) % track.N;
@@ -702,9 +757,30 @@ function driveSound(me, inp, dt) {
   }
   let crowd = 0;
   if (!isBattle()) { const q = Math.min(me.idx, track.N - me.idx); crowd = Math.max(0, 1 - q / 55); }
-  audio.drive({ dt, on: true, s: me.speed / top, boost: me.boostT > 0, air: me.y > 0.4, rev: !S.started && inp.up, skid: me.y < 0.2 && (me.drifting || me.spinT > 0) ? 1 : 0, sand: me.offroad && me.y < 0.2, draft: Math.max(0, me.draftT), rival, crowd });
+  audio.drive({ dt, on: true, s: me.speed / top, boost: me.boostT > 0, air: me.y > 0.4, rev: !S.started && inp.up, skid: me.y < 0.2 && (me.drifting || me.spinT > 0) ? 1 : 0, sand: me.offroad && me.y < 0.2, draft: Math.max(0, me.draftT), rival, crowd, rain: weather.name === 'rain' ? weather.k : 0, gale: weather.name !== 'rain' ? weather.k : 0 });
 }
 
+// من يطيح بغيره عند اللمس: المارد، والوحش، وبعض القدرات
+function ram(a, b) {
+  if (!a.ram || !b.owned || b.safe || b.spinT > 0 || (b.ram && !b.ghoul)) return;
+  const w = a.ghoul ? 'ghoul' : 'genie';
+  if (b.hit(w)) { onHitLocal(b, a.id, w); rsend({ t: 'ev', k: 'hit', v: b.id, by: a.id, real: true, w }); }
+}
+// الممر السري: كسر الباب، وتسجيل اكتشافه أول مرة
+function updateCut(dt, me) {
+  track.cut.update(dt, S.karts.values(), (p, k) => {
+    fx.scrap(p, 0x8a5a2a, 14); fx.land(k.pos); soundAt(p, 'bump'); soundAt(p, 'wall');
+    if (k === me) S.camShake = 0.25;
+  });
+  if (!me || S.demo || me.cutJ < 0 || me.finished) return;
+  const id = track.course.id;
+  if (!progress.cuts.includes(id)) { progress.cuts.push(id); earn(30); showWallet(); stat('secret'); buildMinimap(); showMsg('🗝️ ممر سري!', 'item'); toast('اكتشفت ممراً سرياً! +٣٠ ديناراً', 2600); audio.play('genie'); }
+}
+function weatherSay(text, kind) {
+  if (S.demo || !S.me) return;
+  if (kind === 'bolt') { setTimeout(() => audio.noiseHit(2.4, 420, 0.42), 500); return; }
+  toast(text, 2600); if (kind) audio.play('storm');
+}
 const arrFocus = () => S.karts.values().next().value;
 // سيارة لمست خطراً على الطريق (جمل، صخرة، نافورة…)
 function hazardHit(k) {
@@ -733,20 +809,30 @@ function hazardHit(k) {
 function onMyEvents(ev) {
   if (ev.land) { audio.play('land'); fx.land(S.me.pos); S.camShake = Math.max(S.camShake || 0, Math.min(0.22, ev.land * 0.16)); }
   if (ev.trickStart) { audio.play('trick'); S.me.cheer = 0.5; S.tricks = (S.tricks || 0) + 1; if (S.tricks === 1) localStorageSet('rimal-tricks', '1'); }
-  if (ev.trick) { S.flips++; toast('حركة رائعة! ✨'); audio.play('boost'); }
+  if (ev.trick) { S.flips++; stat('trick'); toast('حركة رائعة! ✨'); audio.play('boost'); }
   if (S.me.bigAir && !S.airHint && !S.tricks && localStorageGet('rimal-tricks') !== '1') { S.airHint = true; toast(input.isTouch ? 'اضغط «انجراف» وأنت في الهواء!' : 'اضغط المسافة وأنت في الهواء!'); }
   if (ev.hop) audio.play('hop');
   if (ev.jump) { audio.play('boost'); S.camShake = 0.1; }
   if (ev.driftLvl) audio.play('lvl');
-  if (ev.driftBoost) S.turbos++;
+  if (ev.driftBoost) { S.turbos++; stat('drift'); }
   if (ev.driftBoost || ev.pad) { audio.play('boost'); S.camShake = 0.15; }
   if (ev.wall && S.adv) S.adv.wall();
   if (ev.wall && !(S.wallT > S.raceT)) { S.wallT = S.raceT + 0.5; if (Math.abs(S.me.speed) > 12) { audio.play('wall'); S.camShake = Math.max(S.camShake || 0, 0.12); } }
 }
 
+// أثر كل إصابة على من أطلقها: يشحن قدرته ويُحسب في إنجازاته
+function credit(att, v, w) {
+  if (v && v.owned) powers.gain(v, 0.08);
+  if (!att || !v || att === v) return;
+  powers.gain(att, 0.25);
+  if (att === S.me) { stat('hit'); if (w === 'missile') stat('falcon'); }
+  else if (v === S.me && att.bot && att.owned && !S.adv && Math.random() < 0.3 && emotes.show(att, Math.random() < 0.5 ? 1 : 2)) rsend({ t: 'ev', k: 'emo', id: att.id, i: 1 });
+}
 // إصابة حقيقية لسيارة نملكها. by = من أصابها
 function onHitLocal(k, by, w) {
   if (k === S.me) { audio.play('hit'); S.camShake = 0.5; }
+  fx.scrap(k.pos, k.color, 6);
+  credit(S.karts.get(by), k, w);
   if (S.adv) { if (by === S.me.id && k !== S.me) onMyScore(k); S.adv.onHit(k, by); return; }
   if (isBattle()) feedHit(by, k.id, w);
   if (isPoints()) {
@@ -757,6 +843,13 @@ function onHitLocal(k, by, w) {
     k.deaths++;
     k.invT = 2.2;
     if (k === S.me) showMsg(`أصابك ${att ? att.name : '؟'}!`, 'hit');
+    return;
+  }
+  if (isBall()) { k.invT = 1.4; const att = S.karts.get(by); if (att && att.owned && att !== k) att.hits++; if (k === S.me) showMsg('آخ!', 'hit'); else if (att === S.me) audio.play('pickup'); return; }
+  if (isMon()) {
+    const att = S.karts.get(by); MODE.score(att, k, !!att && att.owned);
+    if (!k.ghoul) k.invT = 3;
+    if (att === S.me && att !== k) onMyScore(k); else if (k === S.me && !k.ghoul) showMsg(att && att.ghoul ? 'أمسكك الوحش! 👹' : 'آخ!', 'hit');
     return;
   }
   if (isFlag()) {
@@ -799,9 +892,18 @@ function eliminate(k) {
 
 function checkBattleEnd(dt, rank) {
   if (S.ended) return;
-  S.battleT -= dt;
+  if (S.battleT > 0) S.battleT -= dt;
   let over = S.battleT <= 0;
-  if (isPoints()) {
+  if (isMon()) over = MODE.over;
+  else if (isBall()) {
+    const [a, b] = MODE.score;
+    if (!isAuth()) over = MODE.over;
+    else if (a >= GOALS_TO_WIN || b >= GOALS_TO_WIN || (MODE.gold && a !== b)) over = true;
+    else if (over && a === b && !MODE.gold) { MODE.gold = true; S.battleT = 60; over = false; }
+    if (MODE.gold && !MODE.goldSaid) { MODE.goldSaid = true; if (S.me && !S.demo) { showMsg('الهدف الذهبي! ⚽', 'go'); audio.play('lap'); } }
+    if (MODE.wait > 1.1) return; // دع الهدف الأخير يُحتفل به
+    if (over && isAuth()) { MODE.over = true; MODE.send(); }
+  } else if (isPoints()) {
     if (S.cur.teams) { const sc = teamScores(); over = over || sc[0] >= TEAM_POINTS_TO_WIN || sc[1] >= TEAM_POINTS_TO_WIN; }
     else over = over || rank.some((k) => k.hits >= POINTS_TO_WIN);
   } else if (isFlag()) over = over || FLAG.score[0] >= CAPS_TO_WIN || FLAG.score[1] >= CAPS_TO_WIN;
@@ -866,7 +968,7 @@ function addMarker(k) {
 }
 
 // ---------- حماس المعركة ----------
-const WICON = { missile: '🦅', jar: '🏺', oil: '🛢️', dagger: '🗡️', meteor: '☄️', fake: '🎁', genie: '🧞', locust: '🦗' };
+const WICON = { missile: '🦅', jar: '🏺', oil: '🛢️', dagger: '🗡️', meteor: '☄️', fake: '🎁', genie: '🧞', locust: '🦗', wave: '🌊', shout: '📣', ghoul: '👹' };
 function feedHit(by, vid, w) {
   const a = S.karts.get(by), v = S.karts.get(vid);
   if (!v || !a || a === v) return;
@@ -886,7 +988,7 @@ function onMyScore(victim) {
   const now = performance.now();
   comboN = now - comboT < 4000 ? comboN + 1 : 1;
   comboT = now;
-  const msgs = ['', `+${AR(1)} 🎯 أصبت ${victim.name}!`, 'ضربة مزدوجة! ⚡', 'ثلاثية! 🔥', 'لا يُوقَف! 👑'];
+  const msgs = ['', `+${AR(isMon() && S.me.ghoul ? 2 : 1)} ${isMon() && S.me.ghoul ? '👹 أمسكت' : '🎯 أصبت'} ${victim.name}!`, 'ضربة مزدوجة! ⚡', 'ثلاثية! 🔥', 'لا يُوقَف! 👑'];
   showMsg(msgs[Math.min(comboN, 4)], comboN > 1 ? 'go' : 'item');
   audio.play(comboN > 1 ? 'lap' : 'pickup');
   S.slowT = 0.18; S.camShake = 0.25; S.me.cheer = 0.9;
@@ -898,6 +1000,7 @@ const RACE_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 function teamScores() {
   const sc = [0, 0];
   if (isFlag()) return [...FLAG.score];
+  if (isBall()) return MODE ? [...MODE.score] : sc;
   const rank = ranking();
   if (isPoints()) { for (const k of rank) if (k.team >= 0) sc[k.team] += k.hits; return sc; }
   if (isBattle()) {
@@ -1038,6 +1141,7 @@ function soundAt(pos, name) {
 }
 
 function handleItems(k, ki, rank, dt) {
+  if (k.ghoul) return; // الوحش لا يحمل سلاحاً: سيارته هي السلاح
   // صناديق الفوانيس
   const bi = boxes.check(k.pos);
   if (bi >= 0 && boxes.take(bi)) {
@@ -1324,6 +1428,7 @@ function buildMinimap() {
   g.strokeStyle = '#f2d8a7'; g.lineWidth = 6; path(); g.stroke();
   const [sx, sy] = mmT(track.points[0].x, track.points[0].z);
   g.fillStyle = '#fff'; g.fillRect(sx - 4, sy - 4, 8, 8);
+  if (track.cut.ok && progress.cuts.includes(track.course.id)) { g.strokeStyle = '#ffcf3a'; g.lineWidth = 3; g.setLineDash([5, 4]); g.beginPath(); track.cut.p.forEach((p, i) => { const [x, y] = mmT(p.x, p.z); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.setLineDash([]); }
 }
 
 function drawMinimap() {
@@ -1335,12 +1440,13 @@ function drawMinimap() {
     mmc.font = '14px sans-serif'; mmc.textAlign = 'center'; mmc.textBaseline = 'middle'; mmc.fillText('🚩', fx2, fy2 - 6);
   }
   if (S.adv) S.adv.drawMap(mmc, mmT);
+  if (isBall() && MODE) { for (const s of [-1, 1]) { const [x, y] = mmT(s * track.hw, 0), [, y2] = mmT(s * track.hw, track.goalW); mmc.fillStyle = TEAMS[s < 0 ? 0 : 1].css; mmc.fillRect(x - 3, y - Math.abs(y2 - y), 6, Math.abs(y2 - y) * 2); } const [x, y] = mmT(MODE.p.x, MODE.p.z); mmc.beginPath(); mmc.arc(x, y, 7, 0, 7); mmc.fillStyle = '#fff'; mmc.fill(); mmc.lineWidth = 2.5; mmc.strokeStyle = '#c1121f'; mmc.stroke(); }
   for (const k of S.karts.values()) {
     if (k.out) continue;
     const [x, y] = mmT(k.pos.x, k.pos.z);
     mmc.beginPath();
-    mmc.arc(x, y, k === S.me ? 6 : 4.5, 0, Math.PI * 2);
-    mmc.fillStyle = '#' + new THREE.Color(k.color).getHexString();
+    mmc.arc(x, y, k.ghoul ? 9 : k === S.me ? 6 : 4.5, 0, Math.PI * 2);
+    mmc.fillStyle = k.ghoul ? '#2bd14a' : '#' + new THREE.Color(k.color).getHexString();
     mmc.fill();
     mmc.lineWidth = k === S.me ? 2.5 : S.cur.teams ? 2 : 1.2;
     mmc.strokeStyle = k === S.me ? '#fff' : S.cur.teams && k.team >= 0 ? TEAMS[k.team].css : '#000';
@@ -1353,7 +1459,7 @@ function drawMinimap() {
   }
 }
 
-let advKey = '', coinKey = -1, rouletteT = 0, standT = 0, itemKey = null, protKey = '', tbKey = '', dangerBeep = 0;
+let powKey = '', advKey = '', coinKey = -1, rouletteT = 0, standT = 0, itemKey = null, protKey = '', tbKey = '', dangerBeep = 0;
 function updateHUD(rank, dt) {
   const me = S.me;
   if (!me) return;
@@ -1363,8 +1469,8 @@ function updateHUD(rank, dt) {
     $('time').textContent = h.time; $('time').classList.toggle('low', !!h.low);
     if (key !== advKey) { advKey = key; $('lap').textContent = h.lap; $('goal').innerHTML = h.goal; $('goal').classList.toggle('hidden', !h.goal); $('hud').classList.toggle('hasgoal', !!h.goal); }
   } else if (battle) {
-    $('lap').innerHTML = isPoints() ? `🎯 ${AR(me.hits)} / ${AR(POINTS_TO_WIN)}` : isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(Math.max(0, (stageNow() ? MAX_LIVES : LIVES) - me.lives));
-    $('time').textContent = fmtTime(Math.max(0, S.battleT)).slice(0, -3);
+    $('lap').innerHTML = isBall() ? `${TEAMS[0].icon} ${AR(MODE.score[0])} ⚽ ${AR(MODE.score[1])} ${TEAMS[1].icon}` : isMon() ? `${me.ghoul ? '👹 أنت الوحش!' : '👹 ' + '▮'.repeat(MODE.hp) + '▯'.repeat(GHOUL_HP - MODE.hp)} · 🎯 ${AR(me.hits)}` : isPoints() ? `🎯 ${AR(me.hits)} / ${AR(POINTS_TO_WIN)}` : isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(Math.max(0, (stageNow() ? MAX_LIVES : LIVES) - me.lives));
+    $('time').textContent = isMon() ? `الدور ${AR(Math.min(MODE.total, MODE.i + 1))}/${AR(MODE.total)} · ${AR(Math.ceil(MODE.t))}` : fmtTime(Math.max(0, S.battleT)).slice(0, -3);
   } else {
     const lap = Math.min(LAPS, Math.max(1, Math.floor(me.prog / track.N) + 1));
     $('lap').innerHTML = `اللفة <b>${AR(lap)}</b>/${AR(LAPS)}`;
@@ -1399,6 +1505,9 @@ function updateHUD(rank, dt) {
       box.className = 'item ready' + (DEFENSE.has(ik) ? ' def' : '');
     } else { box.innerHTML = ''; box.className = 'item'; }
   }
+  // عدّاد القدرة الخاصة (يُحدَّث فقط حين يتغير)
+  const pk = !powers.on ? 'off' : me.ghoul ? 'g' : `${me.char}|${Math.floor((me.powT > 0 && POWERS[me.char].t ? me.powT / POWERS[me.char].t : me.pow) * 50)}|${me.pow >= 1 ? 1 : 0}`;
+  if (pk !== powKey) { powKey = pk; document.querySelectorAll('.powm').forEach((el) => { el.classList.toggle('off', pk === 'off'); if (pk === 'off') return; el.firstElementChild.textContent = me.ghoul ? '👹' : POWERS[me.char].icon; el.style.setProperty('--p', me.ghoul ? 0 : pk.split('|')[1] / 50); el.classList.toggle('full', !me.ghoul && me.pow >= 1); }); }
   // شحنة الانجراف
   const dl = $('drift');
   if (me.drifting) {
@@ -1408,11 +1517,11 @@ function updateHUD(rank, dt) {
   else dl.className = 'drift';
   // شريط الفرق
   const tb = $('teambar');
-  tb.classList.toggle('hidden', !S.cur.teams);
+  tb.classList.toggle('hidden', !S.cur.teams || isBall()); // نتيجة الكرة تظهر في الأعلى
   if (S.cur.teams) {
     const sc = teamScores();
-    const label = isFlag() ? '🚩' : isBattle() ? '❤️' : 'نقاط';
-    const val = (t) => (isBattle() && !isFlag() ? AR(rank.filter((k) => !k.out && k.team === t).length) : AR(sc[t]));
+    const label = isFlag() ? '🚩' : isBall() ? '⚽' : isBattle() ? '❤️' : 'نقاط';
+    const val = (t) => (isBattle() && !isFlag() && !isBall() ? AR(rank.filter((k) => !k.out && k.team === t).length) : AR(sc[t]));
     const html = `<span class="t0">${TEAMS[0].icon} ${TEAMS[0].name} ${val(0)}</span><small>${label}</small><span class="t1">${val(1)} ${TEAMS[1].name} ${TEAMS[1].icon}</span>`;
     if (html !== tbKey) { tbKey = html; tb.innerHTML = html; }
   }
@@ -1431,17 +1540,18 @@ function updateHUD(rank, dt) {
   const goal = isFlag() && !me.out ? flagGoal(me) : null;
   const at = S.adv && S.adv.target();
   if (S.adv) { if (at) pointAt(obj, at.x, at.z, `${at.t} ${AR(Math.round(Math.hypot(at.x - me.pos.x, at.z - me.pos.z)))}م`); else obj.classList.remove('show'); }
+  else if (isBall()) { const d = Math.hypot(MODE.p.x - me.pos.x, MODE.p.z - me.pos.z); if (d > 16) pointAt(obj, MODE.p.x, MODE.p.z, `⚽ ${AR(Math.round(d))}م`); else { const gx = (me.team ? -1 : 1) * track.hw; pointAt(obj, gx, 0, '🥅 مرمى الخصم'); } }
   else if (goal && FLAG.carrier !== null && FLAG.carrier !== me.id && !sameTeam(S.karts.get(FLAG.carrier), me)) pointAt(obj, goal.x, goal.z, '🏃 حامل الراية');
   else if (goal) pointAt(obj, goal.x, goal.z, FLAG.carrier === me.id ? `🏁 قاعدتك ${AR(Math.round(Math.hypot(goal.x - me.pos.x, goal.z - me.pos.z)))}م` : `🚩 الراية ${AR(Math.round(Math.hypot(goal.x - me.pos.x, goal.z - me.pos.z)))}م`);
   else if (isBattle() && !me.out) {
     // رادار: سهم نحو أقرب خصم حتى لا تضيع في الساحة الواسعة
     const foe = nearestKart(S.karts, me.pos, me.id, null, projs.friend);
     const fd = foe ? Math.hypot(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z) : 0;
-    if (foe && fd > 22) pointAt(obj, foe.pos.x, foe.pos.z, `🎯 ${foe.name} ${AR(Math.round(fd))}م`);
+    if (foe && fd > 22) pointAt(obj, foe.pos.x, foe.pos.z, `${foe.ghoul ? '👹' : '🎯'} ${foe.name} ${AR(Math.round(fd))}م`);
     else obj.classList.remove('show');
   }
   else obj.classList.remove('show');
-  obj.classList.toggle('enemy', isBattle() && !isFlag() && !(S.adv && !(S.adv.q && S.adv.q.d.fight)));
+  obj.classList.toggle('enemy', isBattle() && !isFlag() && !isBall() && !(S.adv && !(S.adv.q && S.adv.q.d.fight)));
   // علامة القفل: من سيلاحقه صقرك إن أطلقته الآن
   const lockT = me.item === 'missile' && !me.rolling ? nearestKart(S.karts, me.pos, me.id, null, projs.friend) : null;
   lockMark.visible = !!lockT;
@@ -1475,7 +1585,7 @@ function updateHUD(rank, dt) {
   standT -= dt;
   if (standT <= 0) {
     standT = 0.3;
-    $('standings').innerHTML = rank.map((k, i) => `<li class="${k === me ? 'me' : ''}"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${AR(i + 1)}. ${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon : ''}${esc(k.name)}${isPoints() ? ' 🎯' + AR(k.hits) : isFlag() ? (FLAG && FLAG.carrier === k.id ? ' 🚩' : '') : battle ? ' ' + (k.out ? '💀' : hearts(k.lives)) : k.finished ? ' 🏁' : ''}</li>`).join('');
+    $('standings').innerHTML = rank.map((k, i) => `<li class="${k === me ? 'me' : ''}"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${AR(i + 1)}. ${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon : ''}${esc(k.name)}${isBall() ? (k.caps ? ' ⚽' + AR(k.caps) : '') : isMon() ? (k.ghoul ? ' 👹' : '') + ' ' + AR(k.hits) : isPoints() ? ' 🎯' + AR(k.hits) : isFlag() ? (FLAG && FLAG.carrier === k.id ? ' 🚩' : '') : battle ? ' ' + (k.out ? '💀' : hearts(k.lives)) : k.finished ? ' 🏁' : ''}</li>`).join('');
   }
   drawMinimap();
   // النتائج
@@ -1493,7 +1603,7 @@ function showResults() {
   rt.classList.toggle('hidden', !S.cur.teams);
   if (S.cur.teams) {
     const sc = teamScores(), w = winningTeam();
-    const v = (t) => (isBattle() && !isFlag() ? '' : ` ${AR(sc[t])}`);
+    const v = (t) => (isBattle() && !isFlag() && !isBall() ? '' : ` ${AR(sc[t])}`);
     rt.innerHTML = (w < 0 ? 'تعادل! ' : `🏆 فاز فريق <span class="t${w}">${TEAMS[w].name}</span><br>`) + `<small><span class="t0">${TEAMS[0].icon} ${TEAMS[0].name}${v(0)}</span> — <span class="t1">${TEAMS[1].name}${v(1)} ${TEAMS[1].icon}</span></small>`;
   }
   $('results').classList.remove('hidden');
@@ -1520,8 +1630,8 @@ function renderResults(rank) {
   }
   $('res-list').innerHTML = rank.map((k, i) => `<tr class="${k === S.me ? 'me' : ''}">
     <td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : AR(i + 1)}</td>
-    <td><span class="nm"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon + ' ' : ''}${esc(k.name)}${k.bot ? ' <small>(آلي)</small>' : ''}</span></td>
-    <td>${isPoints() ? `<span dir="rtl">🎯 ${AR(k.hits)} · 💥 ${AR(k.deaths)}</span>` : isFlag() ? `<span dir="rtl">🚩 ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isBattle() ? `<span dir="rtl">${k.out ? '💀 خرج' : hearts(k.lives)} · 🎯 ${AR(k.hits)}</span>` : k.finished ? fmtTime(k.finishTime) : '<small>في السباق…</small>'}</td></tr>`).join('');
+    <td><span class="nm"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon + ' ' : ''}${esc(k.name)}${k.bot ? ' <small>(آلي)</small>' : ''}${k.title || (k === S.me && titleText(myTitle())) ? ` <small class="ttl">${k.title || titleText(myTitle())}</small>` : ''}</span></td>
+    <td>${isBall() ? `<span dir="rtl">⚽ ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isMon() ? `<span dir="rtl"><b>${AR(k.hits)}</b> نقطة</span>` : isPoints() ? `<span dir="rtl">🎯 ${AR(k.hits)} · 💥 ${AR(k.deaths)}</span>` : isFlag() ? `<span dir="rtl">🚩 ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isBattle() ? `<span dir="rtl">${k.out ? '💀 خرج' : hearts(k.lives)} · 🎯 ${AR(k.hits)}</span>` : k.finished ? fmtTime(k.finishTime) : '<small>في السباق…</small>'}</td></tr>`).join('');
 }
 
 // خلفية القائمة: سيارتك في المرآب قرب خط البداية
@@ -1549,6 +1659,15 @@ function buildShop() {
   const hex = (c) => '#' + new THREE.Color(c).getHexString();
   make('paints', 'paint', PAINTS, progress.paints, (p) => { const c = hex(p.c === undefined ? CHARS[S.char].color : p.c); return p.m === 1 ? `linear-gradient(135deg, #fff, ${c} 35%, #5a5a60 60%, ${c})` : `radial-gradient(circle at 32% 28%, #fff8, transparent 45%), ${c}`; });
   make('rides', 'ride', RIDES, progress.rides, (p) => p.icon || '');
+  $('ups').innerHTML = UPS.map((u, i) => { const lv = progress.up[i], mx = lv > 2; return `<button class="upg ${mx ? 'max' : ''}" data-i="${i}"><b>${u.icon} ${u.name}</b><small>${u.text}</small><span class="lv">${[0, 1, 2].map((q) => `<i class="${q < lv ? 'on' : ''}"></i>`).join('')}</span><em>${mx ? 'مكتمل ✨' : `طوّر بـ <i class="coin"></i> ${AR(u.price[lv])}`}</em></button>`; }).join('');
+  $('ups').querySelectorAll('.upg').forEach((b) => b.addEventListener('click', () => {
+    const i = +b.dataset.i, u = UPS[i], lv = progress.up[i]; audio.init(); if (lv > 2) return;
+    if (!upgrade(i)) { $('shop-tip').textContent = `ينقصك ${AR(u.price[lv] - progress.wallet)} ديناراً لتطوير ${u.name}.`; audio.play('down'); return; }
+    audio.play('buy'); $('shop-tip').textContent = `${u.icon} ${u.name}: المستوى ${AR(lv + 1)} من ٣. يعمل في اللعب الفردي فقط، حتى يبقى اللعب مع الأصدقاء عادلاً.`; showWallet(); buildShop();
+  }));
+  $('feat-n').textContent = `${AR(featCount())}/${AR(FEATS.length)}`;
+  $('feats').innerHTML = FEATS.map((f, i) => { const d = featDone(i), v = Math.min(f.n, progress.stats[f.k] || 0); return `<button class="feat ${d ? 'done' : ''} ${d && myTitle() === i + 1 ? 'sel' : ''}" data-i="${i}" ${d ? '' : 'disabled'}><b>${d ? f.icon : '🔒'} ${f.name}</b><small>${f.text}</small>${d ? '' : `<small>${AR(v)}/${AR(f.n)} · <i class="coin"></i> ${AR(f.d)}</small><span class="fb"><i style="width:${v / f.n * 100}%"></i></span>`}</button>`; }).join('');
+  $('feats').querySelectorAll('.feat.done').forEach((b) => b.addEventListener('click', () => { const t = +b.dataset.i + 1; progress.title = progress.title === t ? -1 : t; save(); audio.init(); audio.play('click'); buildShop(); }));
   make('flames', 'flame', FLAMES, progress.flames, (p) => `radial-gradient(circle at 50% 70%, ${hex(p.c[1])}, ${hex(p.c[0])} 65%)`);
 }
 
@@ -1569,7 +1688,7 @@ function buildCharPicker() {
   const info = () => {
     const c = CHARS[S.char];
     const bar = (label, v) => `<span class="stat"><small>${label}</small><span class="bar"><i style="width:${v * 20}%"></i></span></span>`;
-    $('char-info').innerHTML = `<b>${c.name}</b> <span>${c.desc}</span><div class="stats">${bar('السرعة', c.st[0])}${bar('التسارع', c.st[1])}${bar('التحكم', c.st[2])}</div>`;
+    $('char-info').innerHTML = `<b>${c.name}</b> <span>${c.desc}</span><div class="stats">${bar('السرعة', c.st[0])}${bar('التسارع', c.st[1])}${bar('التحكم', c.st[2])}</div><span class="pw">⚡ القدرة الخاصة: <b>${POWERS[S.char].icon} ${POWERS[S.char].name}</b><br>${POWERS[S.char].desc}</span>`;
   };
   wrap.querySelectorAll('.char').forEach((b) => b.addEventListener('click', () => {
     S.char = +b.dataset.i;
@@ -1655,6 +1774,9 @@ function initMenu() {
     if (installEvt) { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* تجاهل */ } installEvt = null; $('btn-install').classList.add('hidden'); }
   };
   if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) { $('btn-fs').classList.add('hidden'); $('pause-fs').classList.add('hidden'); }
+  $('emolist').innerHTML = EMOTES.map((e, i) => `<button data-i="${i}">${e}</button>`).join('');
+  $('emo').onclick = () => $('emolist').classList.toggle('hidden');
+  $('emolist').onclick = (e) => { const b = e.target.closest('button'); if (b) { emote(+b.dataset.i); $('emolist').classList.add('hidden'); } };
   $('pause').onclick = () => setPause(true);
   $('pause-resume').onclick = () => setPause(false);
   $('pause-quit').onclick = () => leaveToMenu();
@@ -1732,9 +1854,12 @@ function startSolo() {
   }
   S.run = { type: 'race' };
   const arena = courseById(course).kind === 'arena';
-  const opts = { teams: S.teams || (arena && S.bmode === 'flag'), bmode: S.bmode, gspeed: S.gspeed };
+  const opts = { teams: teamsOn(arena), bmode: S.bmode, gspeed: S.gspeed };
   startRace(assignTeams(arena ? [me, ...botRoster([me], 5)] : grid(), opts.teams), false, course, opts);
 }
+
+// الراية والكرة بفريقين دائماً، والوحش بلا فرق
+const teamsOn = (arena) => (arena && S.bmode === 'monster' ? false : S.teams || (arena && (S.bmode === 'flag' || S.bmode === 'ball')));
 
 // ---------- الكأس ----------
 function cupRace() {
@@ -1793,6 +1918,7 @@ function pickStage() {
 function fitCourse(play) {
   const c = courseById(S.courseId), kind = play === 'arena' ? 'arena' : 'race';
   if (play === 'trip') pickStage(); else if (play === 'adv') selectCourse('tales');
+  else if (kind === 'arena' && (S.bmode === 'ball') !== (c.only === 'ball')) selectCourse(S.bmode === 'ball' ? 'pitch' : 'fort');
   else if (c.kind !== kind || c.hidden) selectCourse(COURSES.find((e) => e.kind === kind).id);
 }
 // بطاقات اختيار الحلبة (سباق / معركة)
@@ -1803,17 +1929,19 @@ function renderCoursePicker(el, readonly) {
   const T = [['trip', '🗺️ الرحلة'], ['adv', '🧭 مغامرات'], ['race', '🏁 سباق'], ['cup', '🏆 كأس'], ['time', '⏱️ ضد الوقت'], ['arena', '⚔️ معركة']].filter((t) => solo || t[0] === 'race' || t[0] === 'arena');
   let html = readonly ? '' : `<div class="ptabs n${T.length}">${T.map(([k, n]) => `<button class="ptab ${tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>`;
   // خيارات اللعب
-  const flagMode = arena && S.bmode === 'flag';
-  const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
-  let opts = arena ? optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag']])
+  const flagMode = arena && (S.bmode === 'flag' || S.bmode === 'ball'), mon = arena && S.bmode === 'monster';
+  const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : items.length === 5 ? ' five' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
+  let opts = arena ? optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag'], ['bmode', 'ball', '⚽ كرة', S.bmode === 'ball'], ['bmode', 'monster', '👹 الوحش', S.bmode === 'monster']])
     : optRow('سرعة السباق', [['gspeed', 'slow', '🐢 هادئة', S.gspeed === 'slow'], ['gspeed', 'normal', '🚗 عادية', S.gspeed === 'normal'], ['gspeed', 'fast', '🚀 سريعة', S.gspeed === 'fast']]);
   if (adv) opts = '';
   if (solo && tab !== 'time' && !trip && !adv) opts += optRow('المنافسون', [['diff', 'easy', '😊 سهل', S.diff === 'easy'], ['diff', 'normal', '🙂 متوسط', S.diff === 'normal'], ['diff', 'hard', '😈 صعب', S.diff === 'hard']]);
-  if (tab === 'race' || arena) opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
+  if ((tab === 'race' || arena) && !mon) opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
   if (arena && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
   if (arena && S.bmode === 'lives') opts += `<p class="phint">❤️ لكل متسابق ${AR(LIVES)} أرواح. كل إصابة تُفقده روحاً، وآخر من يبقى يفوز.</p>`;
-  if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
-  else if (S.teams && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
+  if (mon) opts += `<p class="phint">👹 أحدكم وحش بسيارة ضخمة، والبقية تهرب أو تتعاون عليه، ثم ينتقل الدور. الوحش: +٢ لكل من يمسكه. البقية: +١ لكل إصابة فيه، و+٢ لمن ينجو، و+٣ لمن يهزمه.</p>`;
+  else if (arena && S.bmode === 'ball') opts += `<p class="phint">⚽ ${TEAMS[0].icon} ${TEAMS[0].name} ضد ${TEAMS[1].icon} ${TEAMS[1].name}: ادفع الكرة العملاقة إلى مرمى الخصم، وأسلحتك تقذفها أيضاً. أول فريق يسجّل ${AR(GOALS_TO_WIN)} أهداف يفوز.</p>`;
+  else if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
+  else if (S.teams && !mon && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
   if (trip) opts += `<p class="phint">🗺️ مراحل تأخذك من الكثبان إلى مدينة المستقبل، ولكل مرحلة هدف. نجمة واحدة تفتح المرحلة التالية، وكل نجمة جديدة بـ١٥ ديناراً. <b class="starsum">⭐ ${AR(totalStars())}/${AR(MAX_STARS)}</b></p>`;
   if (adv) opts += `<p class="phint">🧭 عالم مفتوح تتجول فيه بحرية: قابل أبطال الحكايات، وأنجز مهماتهم، واستعد الفوانيس السبعة، ثم واجه الغول! <b class="starsum">🏮 ${AR(lanternCount())}/${AR(LANTERNS)} · 🎁 ${AR(progress.tales.chests.length)}/${AR(CHESTS)}</b></p>`;
   if (tab === 'cup') opts += '<p class="phint">🏆 سباقات متتالية تجمع فيها النقاط: ١٠ للأول ثم ٨ و٦ و٥ و٤ و٣، وفي النهاية حفل تتويج وجائزة كبيرة.</p>';
@@ -1836,19 +1964,19 @@ function renderCoursePicker(el, readonly) {
     html += CUPS.map((c) => `<button class="pcard ${c.id === S.cupId ? 'sel' : ''}" data-cup="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}"><span class="pic">${c.icon}</span>
       <span class="ptxt"><b>${c.name}</b><small>${AR(c.courses.length)} سباقات</small><em>${c.courses.map((i) => courseById(i).name).join(' ← ')}</em></span><span class="medal">${progress.cups[c.id] ? ['🥇', '🥈', '🥉'][progress.cups[c.id] - 1] : ''}</span></button>`).join('');
   } else {
-    html += (readonly ? [cur] : COURSES.filter((c) => !c.hidden && c.kind === (arena ? 'arena' : 'race'))).map((c) => {
+    html += (readonly ? [cur] : COURSES.filter((c) => !c.hidden && c.kind === (arena ? 'arena' : 'race') && (!arena || (c.only === 'ball') === (S.bmode === 'ball')))).map((c) => {
       const rec = tab === 'time' ? progress.records[timeKey(c.id)] : 0;
       return `<button class="pcard ${c.id === S.courseId ? 'sel' : ''}" data-id="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}" ${readonly ? 'disabled' : ''}>
       <span class="pic">${c.icon}</span>
-      <span class="ptxt"><b>${c.name}</b><small>${c.place}</small><em>${tab === 'time' ? (rec ? `أفضل زمن لك: ${fmtTime(rec)}` : 'لم تسجّل زمناً بعد') + ` · 🥇 ${fmtTime(parOf(c.id)[0])}` : c.desc}</em></span>${rec ? `<span class="medal">${medalOf(rec, c.id, S.gspeed)}</span>` : ''}
+      <span class="ptxt"><b>${c.name}</b><small>${c.place}</small><em>${tab === 'time' ? (rec ? `أفضل زمن لك: ${fmtTime(rec)}` : 'لم تسجّل زمناً بعد') + ` · 🥇 ${fmtTime(parOf(c.id)[0])}` : c.desc}${progress.cuts.includes(c.id) ? ' 🗝️' : ''}</em></span>${rec ? `<span class="medal">${medalOf(rec, c.id, S.gspeed)}</span>` : ''}
     </button>`; }).join('');
   }
   el.innerHTML = html + '</div>';
   el.querySelectorAll('.popt').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.k === 'gspeed') { S.gspeed = b.dataset.v; localStorageSet('rimal-gspeed', S.gspeed); buildSpeedPicker(); }
     else if (b.dataset.k === 'diff') { S.diff = b.dataset.v; localStorageSet('rimal-diff', S.diff); buildDiffPicker(); }
-    else if (b.dataset.k === 'teams') { S.teams = b.dataset.v === '1'; localStorageSet('rimal-teams', S.teams ? '1' : '0'); if (!S.teams && S.bmode === 'flag') { S.bmode = 'points'; localStorageSet('rimal-bmode', 'points'); } }
-    else { S.bmode = b.dataset.v; localStorageSet('rimal-bmode', S.bmode); }
+    else if (b.dataset.k === 'teams') { S.teams = b.dataset.v === '1'; localStorageSet('rimal-teams', S.teams ? '1' : '0'); if (!S.teams && (S.bmode === 'flag' || S.bmode === 'ball')) { S.bmode = 'points'; localStorageSet('rimal-bmode', 'points'); fitCourse('arena'); } }
+    else { S.bmode = b.dataset.v; localStorageSet('rimal-bmode', S.bmode); fitCourse('arena'); }
     renderCoursePicker(el, readonly);
     if (net.isHost) broadcastLobby();
     audio.init(); audio.play('click');
@@ -1866,7 +1994,7 @@ function renderCoursePicker(el, readonly) {
     renderCoursePicker(el, readonly);
     audio.init(); audio.play('click');
   }));
-  if (solo) $('select-go').textContent = trip ? 'ابدأ المرحلة! 🗺️' : adv ? 'إلى المغامرة! 🧭' : tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
+  if (solo) $('select-go').textContent = trip ? 'ابدأ المرحلة! 🗺️' : adv ? 'إلى المغامرة! 🧭' : tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'ball' ? 'ابدأ المباراة! ⚽' : mon ? 'أطلق الوحش! 👹' : S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
 }
 
 function selectCourse(id) {
@@ -2015,7 +2143,7 @@ async function hostRoom() {
   try {
     const code = await net.host();
     S.solo = false;
-    S.lobby = [{ id: net.id, name: S.name, char: S.char, skin: skin() }]; S.run = { type: 'race' };
+    S.lobby = [{ id: net.id, name: S.name, char: S.char, skin: skin(), title: myTitle() }]; if (courseById(S.courseId).kind === 'arena') fitCourse('arena'); S.run = { type: 'race' };
     S.racing = false;
     const base = location.origin + location.pathname;
     const extra = params.get('peerhost') ? `&peerhost=${params.get('peerhost')}&peerport=${params.get('peerport') || ''}&peersecure=${params.get('peersecure') || ''}` : '';
@@ -2036,7 +2164,7 @@ async function joinRoom(code) {
   try {
     await net.join(code);
     S.solo = false; S.run = { type: 'race' };
-    net.send({ t: 'hello', name: S.name, char: S.char, skin: skin() }, false);
+    net.send({ t: 'hello', name: S.name, char: S.char, skin: skin(), title: myTitle() }, false);
     $('room-code').textContent = code;
     $('link').value = location.href;
     setStatus('');
@@ -2068,7 +2196,7 @@ function renderLobby(info = {}) {
   renderCoursePicker($('lobby-courses'), !host);
   $('lobby-start').textContent = courseById(S.courseId).kind === 'arena' ? 'ابدأ المعركة! ⚔️' : 'ابدأ السباق! 🏁';
   $('players').innerHTML = S.lobby.map((p, i) => `<li><i style="background:#${new THREE.Color(CHARS[p.char % CHARS.length].color).getHexString()}"></i>
-    <b>${esc(p.name)}</b> <small>${CHARS[p.char % CHARS.length].name}</small>${i === 0 ? ' <span class="tag">المضيف</span>' : ''}${p.id === net.id ? ' <span class="tag you">أنت</span>' : ''}</li>`).join('')
+    <b>${esc(p.name)}</b> <small>${CHARS[p.char % CHARS.length].name}</small>${titleText(cleanTitle(p.title)) ? ` <small class="ttl">${titleText(cleanTitle(p.title))}</small>` : ''}${i === 0 ? ' <span class="tag">المضيف</span>' : ''}${p.id === net.id ? ' <span class="tag you">أنت</span>' : ''}</li>`).join('')
     + (S.botCount ? `<li class="botsline">🤖 + ${AR(S.botCount)} متسابقين آليين</li>` : '');
 }
 
@@ -2082,7 +2210,7 @@ function hostStart() {
   if (!net.isHost) return;
   audio.init();
   const humans = S.lobby.slice(0, MAX_PLAYERS);
-  const opts = { teams: S.teams || (courseById(S.courseId).kind === 'arena' && S.bmode === 'flag'), bmode: S.bmode, gspeed: S.gspeed };
+  const opts = { teams: teamsOn(courseById(S.courseId).kind === 'arena'), bmode: S.bmode, gspeed: S.gspeed, wx: rollWeather() };
   const roster = assignTeams([...humans, ...botRoster(humans, Math.min(S.botCount, MAX_PLAYERS - humans.length))], opts.teams);
   S.racing = true;
   net.send({ t: 'start', roster, course: S.courseId, opts }, false);
@@ -2112,7 +2240,7 @@ net.onMessage = (m) => {
     case 'hello': {
       if (!net.isHost) return;
       if (S.lobby.length >= MAX_PLAYERS) { net.sendTo(m.from, { t: 'full' }); return; }
-      if (!S.lobby.find((p) => p.id === m.from)) S.lobby.push({ id: m.from, name: cleanName(m.name), char: (+m.char || 0) % CHARS.length, skin: cleanSkin(m.skin) });
+      if (!S.lobby.find((p) => p.id === m.from)) S.lobby.push({ id: m.from, name: cleanName(m.name), char: (+m.char || 0) % CHARS.length, skin: cleanSkin(m.skin), title: cleanTitle(m.title) });
       broadcastLobby();
       break;
     }
@@ -2121,7 +2249,7 @@ net.onMessage = (m) => {
       if (net.isHost) return;
       S.lobby = Array.isArray(m.players) ? m.players : [];
       S.botCount = m.bots | 0;
-      S.teams = !!m.teams; S.bmode = ['points', 'lives', 'flag'].includes(m.bmode) ? m.bmode : 'points';
+      S.teams = !!m.teams; S.bmode = BMODES.includes(m.bmode) ? m.bmode : 'points';
       if (GSPEED[m.gspeed]) S.gspeed = m.gspeed;
       if (m.course && m.course !== S.courseId) { S.courseId = courseById(m.course).id; if (S.mode === 'lobby') startDemo(); }
       if (S.mode === 'race' && !m.racing) { S.mode = 'lobby'; enterLobby(); }
@@ -2132,9 +2260,11 @@ net.onMessage = (m) => {
       if (net.isHost || !Array.isArray(m.roster)) return;
       if (!m.roster.find((r) => r.id === net.id)) return; // لست في هذا السباق
       S.courseId = courseById(m.course).id;
-      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && ['points', 'lives', 'flag'].includes(m.opts.bmode) ? m.opts.bmode : 'points', gspeed: m.opts && GSPEED[m.opts.gspeed] ? m.opts.gspeed : 'normal' });
+      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && BMODES.includes(m.opts.bmode) ? m.opts.bmode : 'points', wx: m.opts && cleanWeather(m.opts.wx), gspeed: m.opts && GSPEED[m.opts.gspeed] ? m.opts.gspeed : 'normal' });
       break;
     case 'left': removeKart(m.id); break;
+    case 'ball': if (!S.demo && isBall() && MODE && !isAuth()) MODE.receive(m); break;
+    case 'mon': if (!S.demo && isMon() && MODE && !isAuth()) MODE.receive(m); break;
     case 'flag': {
       if (S.demo || !FLAG || isAuth()) return;
       const prevC = FLAG.carrier, prevS = [...FLAG.score];
@@ -2166,10 +2296,13 @@ net.onMessage = (m) => {
         const p = m.pid && projs.list.get(m.pid);
         if (p) { soundAt(p.pos, 'boom'); projs.remove(m.pid, true); }
         // من أصاب خصماً يُحسب له (إن كان من سياراتنا)
-        const att = S.karts.get(m.by);
-        if (m.real && isBattle() && att && att.owned && m.v !== m.by) att.hits++;
+        const att = S.karts.get(m.by), vic = S.karts.get(m.v);
+        if (m.real && vic && !vic.owned) { vic.hurt(vic.ghoul ? 0.5 : 1); fx.scrap(vic.pos, vic.color, 6); }
+        if (m.real) credit(att, vic, m.w);
+        if (m.real && isMon()) MODE.score(att, vic, !!att && att.owned);
+        else if (m.real && isBattle() && att && att.owned && m.v !== m.by) att.hits++;
         if (m.real && isBattle()) feedHit(m.by, m.v, m.w);
-        if (m.real && isBattle() && att === S.me && m.v !== m.by) onMyScore(S.karts.get(m.v) || { name: '' });
+        if (m.real && isBattle() && !isBall() && att === S.me && m.v !== m.by) onMyScore(S.karts.get(m.v) || { name: '' });
         // المضيف يُسقط الراية من حاملها المصاب
         if (m.real && isFlag() && isAuth() && FLAG && FLAG.carrier === m.v) dropFlag(S.karts.get(m.v));
       }
@@ -2178,6 +2311,9 @@ net.onMessage = (m) => {
         if (k && !k.out) { k.out = true; k.outTime = m.time; fx.explode(k.pos.clone().setY(1), 0xff5a1a); soundAt(k.pos, 'boom'); }
       } else if (m.k === 'box') boxes.take(m.i);
       else if (m.k === 'storm') applyStorm(m.from, m.prog);
+      else if (m.k === 'pow') { const k = S.karts.get(m.id); if (k && !k.owned && Number.isFinite(m.x) && Number.isFinite(m.z)) powers.burst(k.id, k.char, m.x, m.z); }
+      else if (m.k === 'emo') emotes.show(S.karts.get(m.id), m.i | 0);
+      else if (m.k === 'beat') { if (isMon() && !isAuth()) MODE.beat(S.karts.get(m.id)); }
       else if (m.k === 'swarm') applySwarm(m.from, +m.x, +m.z);
       else if (m.k === 'pause') setPause(!!m.on, cleanName(m.by), true);
       else if (m.k === 'fin') {
@@ -2201,7 +2337,7 @@ function frame(now) {
   if (S.slowT > 0) { S.slowT -= raw; if (S.solo) scale = 0.3; }
   for (let i = 0; i < steps; i++) updateRace(raw * scale / steps);
   const dt = raw;
-  if (!S.paused) { boxes.update(dt); coins.update(dt); fx.update(dt); }
+  if (!S.paused) { boxes.update(dt); coins.update(dt); fx.update(dt); emotes.update(dt, camera, S.me); }
   adaptQuality(now - lastReal > 0 ? (now - lastReal) / 1000 : 0); lastReal = now;
   U.uTime.value = (U.uTime.value + raw) % 10000;
   // إحساس السرعة: خطوط هواء عند الأطراف وضبابية خفيفة مع التعزيز
@@ -2216,4 +2352,4 @@ initMenu();
 showScreen('menu');
 requestAnimationFrame(frame);
 // أداة للاختبار الآلي: تشغيل المحاكاة بسرعة دون رسم
-window.__game = { S, net, renderer, scene, camera, fx, get track() { return track; }, projs, input, loadCourse, sim(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { if (S.introT > 0 && !this.keepIntro) endIntro(); updateRace(dt); boxes.update(dt); coins.update(dt); fx.update(dt); } }, stage, audio, progress };
+window.__game = { S, net, renderer, scene, camera, fx, get track() { return track; }, projs, input, loadCourse, sim(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { if (S.introT > 0 && !this.keepIntro) endIntro(); updateRace(dt); boxes.update(dt); coins.update(dt); fx.update(dt); emotes.update(dt, camera, S.me); } }, stage, audio, progress, powers, emotes, weather, emote, get MODE() { return MODE; } };

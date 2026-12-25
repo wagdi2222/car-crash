@@ -31,6 +31,8 @@ export class Bot {
     const tx = p.x + r.x * lane, tz = p.z + r.z * lane;
     const want = Math.atan2(tx - k.pos.x, tz - k.pos.z);
     let d = want - k.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
+    // داخل الممر السري: يتبع الممر حتى نهايته
+    if (k.cutJ >= 0) { const g = track.cut.guide(k); let e = Math.atan2(g.x - k.pos.x, g.z - k.pos.z) - k.heading; e = Math.atan2(Math.sin(e), Math.cos(e)); return { up: Math.abs(e) < 0.8 || k.speed < 16, down: false, steer: Math.max(-1, Math.min(1, e * 2.6)), drift: false, driftPressed: false, fire: false, back: false }; }
     const steer = Math.max(-1, Math.min(1, d * 2.8));
 
     // تقدير حدة المنعطف القادم للانجراف

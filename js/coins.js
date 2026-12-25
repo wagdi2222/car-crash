@@ -36,6 +36,8 @@ export class Coins {
         i += 40;
       }
     }
+    // دنانير الممر السري: مكافأة لمن يعرفه
+    if (track.cut && track.cut.ok) for (const [x, z] of track.cut.coins) this.list.push({ x, z, y: FXG.at(x, z) + 1.15, t: 0, s: 1 });
     TEX = TEX || coinTexture();
     const side = new THREE.MeshStandardMaterial({ color: 0xffb81f, metalness: 0.85, roughness: 0.28, emissive: 0x5a3200 });
     const face = new THREE.MeshStandardMaterial({ map: TEX, metalness: 0.55, roughness: 0.3, emissive: 0x4a2a00 });

@@ -25,7 +25,7 @@ export class HeightField {
     for (const p of tr.points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
     this.x0 = x0 - MARGIN; this.z0 = z0 - MARGIN;
     const W = this.W = Math.ceil((x1 - x0 + MARGIN * 2) / CELL) + 1, D = this.D = Math.ceil((z1 - z0 + MARGIN * 2) / CELL) + 1;
-    this.inner = inner;
+    this.inner = inner; this.cut = opts.cut || null;
     const h = this.h = new Float32Array(W * D), dist = this.dist = new Float32Array(W * D), fixed = new Uint8Array(W * D);
     const P = tr.points, T = tr.tangents, N = P.length, low = opts.low === undefined ? -1 : opts.low;
     for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
@@ -38,7 +38,9 @@ export class HeightField {
       const a0 = (x - P[b].x) * T[b].x + (z - P[b].z) * T[b].z, s = a0 >= 0 ? 1 : -1, n = (b + s + N) % N;
       const a1 = (x - P[n].x) * T[n].x + (z - P[n].z) * T[n].z, f = a0 === a1 ? 0 : Math.max(0, Math.min(1, a0 / (a0 - a1)));
       h[q] = H[b] + (H[n] - H[b]) * f;
+      const ct = opts.cut && d > inner ? opts.cut.near(x, z) : null;
       if (d <= inner) fixed[q] = 1;
+      else if (ct && ct.d < 11) { fixed[q] = 1; h[q] = opts.cut.h(ct.q); }
       else if (d > MARGIN * 0.82 || i === 0 || j === 0 || i === W - 1 || j === D - 1) { fixed[q] = 1; h[q] = low; }
       else h[q] *= Math.max(0, 1 - (d - inner) / 110);
     }
@@ -50,7 +52,7 @@ export class HeightField {
     // كثبان وتموّجات بعيداً عن الطريق
     const amp = opts.dunes || 0, sm = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
     if (amp) for (let q = 0; q < h.length; q++) {
-      const x = this.x0 + (q % W) * CELL, z = this.z0 + Math.floor(q / W) * CELL, w = sm(inner + 10, inner + 60, dist[q]) * (1 - sm(105, MARGIN * 0.8, dist[q]));
+      const x = this.x0 + (q % W) * CELL, z = this.z0 + Math.floor(q / W) * CELL, w = fixed[q] ? 0 : sm(inner + 10, inner + 60, dist[q]) * (1 - sm(105, MARGIN * 0.8, dist[q])) * (opts.cut ? sm(12, 40, opts.cut.near(x, z).d) : 1);
       if (w > 0) h[q] += w * amp * (1 + Math.sin(x * 0.031 + Math.sin(z * 0.021) * 1.7) * 0.55 + Math.sin(z * 0.043 + x * 0.017) * 0.45);
     }
   }
@@ -61,7 +63,7 @@ export class HeightField {
     for (let j = cj - n; j <= cj + n; j++) for (let i = ci - n; i <= ci + n; i++) {
       if (i < 0 || j < 0 || i >= this.W || j >= this.D) continue;
       const q = j * this.W + i;
-      if (this.dist[q] <= this.inner) continue;
+      if (this.dist[q] <= this.inner || (this.cut && this.cut.near(this.x0 + i * CELL, this.z0 + j * CELL).d < 11)) continue;
       const d = Math.hypot(this.x0 + i * CELL - x, this.z0 + j * CELL - z), t = Math.max(0, Math.min(1, (d - r) / 14));
       this.h[q] = y + (this.h[q] - y) * t * t * (3 - 2 * t);
     }

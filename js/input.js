@@ -18,6 +18,7 @@ export class Input {
     this.prevDrift = false;
     this.firePressed = false;
     this.fireBack = false;
+    this.powPressed = false; this.emote = -1;
     this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
     const saved = localStorageGet('rimal-ctl');
     this.mode = MODES.includes(saved) ? saved : 'buttons';
@@ -35,6 +36,8 @@ export class Input {
       if (e.target && e.target.tagName === 'INPUT') return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (!e.repeat && ['KeyF', 'Enter', 'KeyX', 'ControlLeft', 'ControlRight'].includes(e.code)) this.firePressed = true;
+      if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyQ')) this.powPressed = true;
+      if (!e.repeat && /^Digit[1-6]$/.test(e.code)) this.emote = +e.code[5] - 1;
       this.keys.add(e.code);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -76,12 +79,12 @@ export class Input {
   }
 
   bindButtons() {
-    const map = { 'tc-left': 'left', 'tc-right': 'right', 'tc-brake': 'brake', 'tc-drift': 'drift', 'tc-fire': 'fire', 'tc-gas': 'gas' };
+    const map = { 'tc-left': 'left', 'tc-right': 'right', 'tc-brake': 'brake', 'tc-drift': 'drift', 'tc-fire': 'fire', 'tc-gas': 'gas', 'tc-pow': 'pow' };
     for (const id in map) {
       const el = document.getElementById(id);
       if (!el) continue;
       const k = map[id];
-      const on = (e) => { e.preventDefault(); e.stopPropagation(); this.touch[k] = true; if (k === 'fire') this.firePressed = true; el.classList.add('on'); };
+      const on = (e) => { e.preventDefault(); e.stopPropagation(); this.touch[k] = true; if (k === 'fire') this.firePressed = true; if (k === 'pow') this.powPressed = true; el.classList.add('on'); };
       const off = (e) => { e.preventDefault(); e.stopPropagation(); this.touch[k] = false; el.classList.remove('on'); };
       el.addEventListener('pointerdown', (e) => { capture(el, e); on(e); });
       el.addEventListener('pointerup', off);
@@ -217,6 +220,7 @@ export class Input {
     const back = down || (fire && this.fireBack);
     this.firePressed = false;
     if (fire) this.fireBack = false;
-    return { up, down, steer, digital, drift, driftPressed, fire, back };
+    const power = this.powPressed; this.powPressed = false;
+    return { power, up, down, steer, digital, drift, driftPressed, fire, back };
   }
 }
