@@ -140,15 +140,29 @@ function loadCourse(id) {
   mergeStatic(track.group, 170);
   addLights(track.group, track.b.lamps, !!track.theme.night);
   console.info(`[${c.id}] meshes: ${before} → ${countMeshes(track.group)}`);
-  // انعكاسات السماء على طلاء السيارات
+  // انعكاسات السماء على البيئة
   const envScene = new THREE.Scene();
   envScene.add(new THREE.Mesh(track.env.sky.geometry, track.env.sky.material));
   envRT = pmrem.fromScene(envScene, 0, 1, 3000);
   scene.environment = envRT.texture;
   applyQuality();
+  carProbe();
   dyn.t = dyn.n = 0; dyn.wait = 2.5;
   KART_GFX.night = !!track.theme.night;
   buildMinimap();
+}
+
+// صورة محيطة حقيقية من فوق الطريق (أسفلت وأفق ومبانٍ وسماء) تنعكس على طلاء السيارات وزجاجها
+let carRT = null;
+function carProbe() {
+  const cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: false }), cam = new THREE.CubeCamera(0.3, 1500, cube), hid = [];
+  const p = track.kind === 'arena' ? track.freeNear(0, track.hd * 0.3 || 40, 9) : track.points[18]; cam.position.set(p.x, track.ground(p.x, p.z) + 2.2, p.z);
+  for (const o of scene.children) if (o !== track.group && !o.isLight && o.visible && !o.target) { hid.push(o); o.visible = false; }
+  const auto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; cam.update(renderer, scene); renderer.shadowMap.autoUpdate = auto;
+  for (const o of hid) o.visible = true;
+  const old = carRT; carRT = pmrem.fromCubemap(cube.texture); cube.dispose(); KART_GFX.env = carRT.texture;
+  scene.traverse((o) => { const m = o.isMesh && o.material; if (m && m.userData && m.userData.car) m.envMap = carRT.texture; });
+  if (old) old.dispose();
 }
 
 function applyQuality() {

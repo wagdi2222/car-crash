@@ -39,6 +39,19 @@ const LOOK = [
   { skin: 0xb9824f, nose: 'hawk', beard: 'short', top: 0xefe6d0, vest: 0x5a4326, brow: 0.22, wide: 1.06, bird: 1 }, // حمدان
 ];
 
+// سائق سباق بحجم إنسان حقيقي داخل السيارة المغلقة: بدلة وخوذة بلون المتسابق
+export function buildRacer(ch, seat, add, vc) {
+  const headG = new THREE.Group(), armsG = new THREE.Group(), E = () => { const g = new THREE.Group(); headG.add(g); return g; }, put = (p, geo, c, x, y, z) => add(tint(geo, c), vc, x, y, z, p);
+  const c = new THREE.Color(ch.color), suit = c.clone().multiplyScalar(0.35), stripe = c.getHSL({}).l > 0.6 ? 0x1a1c20 : 0xf1f1ee;
+  const t = put(seat, cap(0.17, 0.3, 12), suit, 0, 0.2, -0.02); t.scale.set(1.25, 1, 0.8); t.rotation.x = -0.18; put(seat, cyl(0.07, 0.09, 0.14, 10), 0x15161a, 0, 0.47, -0.08);
+  headG.position.set(0, 0.5, -0.07); armsG.position.set(0, 0.36, -0.06);
+  const H = put(headG, ball(0.165, 20, 14), c, 0, 0.12, 0); H.scale.set(0.95, 1.04, 1.12); put(headG, new THREE.SphereGeometry(0.168, 16, 6, -0.32, 0.64, 0, 1.35), stripe, 0, 0.122, 0).scale.set(0.95, 1.04, 1.12);
+  put(headG, new THREE.SphereGeometry(0.172, 18, 6, 0.35, 2.44, 1.22, 0.56), 0x08090b, 0, 0.12, 0).scale.set(0.95, 1.04, 1.12); // القناع الداكن
+  put(headG, box(0.16, 0.07, 0.07), c, 0, 0.0, 0.15);
+  for (const s of [-1, 1]) { const g = new THREE.Group(); g.position.x = s * 0.24; g.userData.side = s; g.rotation.order = 'ZYX'; armsG.add(g); const a = put(g, cap(0.052, 0.36, 8), suit, -s * 0.05, -0.08, 0.22); a.rotation.x = 1.25; a.rotation.z = -s * 0.28; put(g, ball(0.06, 8, 6), 0x111215, -s * 0.1, -0.12, 0.42); }
+  const mShut = E(), out = { headG, armsG, iris: E(), lids: E(), mShut, mOpen: E(), drape: E() }; return out;
+}
+
 // يبني السائق داخل body ويرجع الأجزاء المتحركة
 export function buildDriver(ch, index, body, add, m) {
   const k = LOOK[index] || LOOK[0], skin = k.skin, hair = k.hair === undefined ? HAIR : k.hair;

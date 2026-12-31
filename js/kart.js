@@ -2,7 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { mergeStatic } from './scenery.js';
 import { glowTexture, U } from './gfx.js';
-import { buildDriver } from './looks.js';
+import { buildDriver, buildRacer } from './looks.js';
 import { BODIES, OWN_BODY, carModel, wheelModel } from './cars.js';
 
 // st = [السرعة، التسارع، التحكم] من ١ إلى ٥
@@ -25,7 +25,7 @@ const ACC = 26, BRAKE = 55, REV = -14;
 export const F = { DRIFT: 1, DLEFT: 2, SPIN: 4, SHIELD: 8, BOOST: 16, GENIE: 32, CARPET: 64, STORM: 128, FIN: 256, AIR: 512, OUT: 1024, CLOAK: 2048, AMULET: 4096, INV: 8192, TRICK: 16384, POW: 32768, SLEEP: 65536 };
 
 // هل الظلال الحقيقية مفعّلة؟ (تُضبط من إعداد الجودة)
-export const KART_GFX = { coat: false, realShadows: false, night: false, ground: () => 0 };
+export const KART_GFX = { coat: false, realShadows: false, night: false, env: null, ground: () => 0 };
 // ألوان الطلاء ولهب العوادم (تُفتح بالدنانير من المرآب). الأول = لون المتسابق الأصلي
 export const PAINTS = [
   { name: 'الأصلي', price: 0 }, { name: 'لؤلؤي', c: 0xf4f1ea, m: 0.35, price: 60 }, { name: 'ليموني', c: 0xc6f135, price: 60 }, { name: 'مرجاني', c: 0xff6f59, price: 90 },
@@ -58,20 +58,44 @@ function checkerTex(a, b) {
 let SHADOW_TEX = null;
 // ظل ناعم تحت السيارة
 function shadowTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 4, 32, 32, 32);
-  r.addColorStop(0, 'rgba(0,0,0,1)'); r.addColorStop(0.55, 'rgba(0,0,0,.75)'); r.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  // بصمة السيارة على الأرض: داكنة تحت البدن وتتلاشى خارج حوافه بقليل
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+  const g = c.getContext('2d'), d = g.createImageData(64, 128);
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) { const u = Math.abs(x - 31.5) / 32 * 2.1, v = Math.abs(y - 63.5) / 64 * 4.1, q = Math.hypot(Math.max(0, u - 0.8), Math.max(0, v - 2.5)), a = 1 - Math.min(1, q / 1.05); d.data[(y * 64 + x) * 4 + 3] = 255 * a * a * (3 - 2 * a); }
+  g.putImageData(d, 0, 0);
   return new THREE.CanvasTexture(c);
 }
 
 // السيارة: هيكل جاهز مشترك من cars.js + مواد خاصة باللاعب + السائق داخل المقصورة
 // open = سقف مكشوف (شخصيات المغامرات ومنصّة التتويج حتى تظهر الوجوه)
 // ألوان طلاء حقيقية معدنية قريبة من لون كل متسابق
-const FACTORY = [0x9c0f17, 0x45207a, 0x145c55, 0xa87a35, 0x12477f, 0x2a2c31, 0xa01045, 0x1a7f9c, 0x241470, 0x55701f];
-const HEAD_FIT = { helm: 0.56, turban: 0.6, fez: 0.59, genie: 0.6, tiara: 0.62 };
+const FACTORY = [0x8c0a10, 0x341a5c, 0x0f4a46, 0x9a7440, 0x0f3a6b, 0x1f2126, 0x7c0e36, 0x176a83, 0x1b1550, 0x46572a];
 // سقف لشدة اللمعان: انعكاس الشمس يلمع ولا يُعمي
-const calm = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = min( outgoingLight, vec3( 1.7 ) );\n#include <opaque_fragment>'); };
+// وانعكاسات تتحرك: الأفق القريب (أشجار ومبانٍ وأسوار) ينزلق على الطلاء والزجاج مع سير السيارة
+const REFL = THREE.ShaderChunk.envmap_physical_pars_fragment.replace('vec3 getIBLRadiance(', `
+  float carSky( vec3 d ) {
+    float l = max( length( d.xz ), 0.05 ), h = d.y / l * 15.0; vec2 q = vCW.xz + d.xz / l * 15.0;
+    float n = texture2D( uNoise, q * 0.011 ).r, n2 = texture2D( uNoise, q * 0.047 ).g, top = 0.4 + smoothstep( 0.42, 0.72, n ) * 5.5 + n2 * 1.6;
+    return 1.0 - 0.72 * smoothstep( top + 0.7, top - 0.5, h ) * smoothstep( -1.6, 0.0, h );
+  }
+  vec3 getIBLRadiance(`).replace('vec4 envMapColor = textureCubeUV( envMap, reflectVec, roughness );', 'vec4 envMapColor = textureCubeUV( envMap, reflectVec, roughness );\n envMapColor.rgb = mix( vec3( dot( envMapColor.rgb, vec3( 0.3, 0.59, 0.11 ) ) ), envMapColor.rgb, 0.5 );\n envMapColor.rgb *= mix( carSky( reflectVec ), 1.0, smoothstep( 0.1, 0.55, roughness ) );');
+const calm = (sh) => {
+  sh.uniforms.uNoise = U.uNoise;
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCW;').replace('#include <project_vertex>', '#include <project_vertex>\nvCW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCW; uniform sampler2D uNoise;').replace('#include <envmap_physical_pars_fragment>', REFL)
+    .replace('#include <opaque_fragment>', 'outgoingLight = min( outgoingLight, vec3( 1.9 ) );\n#include <opaque_fragment>');
+};
+// شبك سداسي لفتحات الهواء: يُرسم حيث لون الرأس أرجواني صريح
+const meshy = (sh) => {
+  calm(sh);
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMP = position;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vMP;').replace('#include <color_fragment>', `#include <color_fragment>
+    if ( vColor.r > 0.8 && vColor.g < 0.1 && vColor.b > 0.8 ) {
+      vec2 p = vMP.xy * 21.0, r = vec2( 1.0, 1.732 ), a = mod( p, r ) - r * 0.5, b = mod( p - r * 0.5, r ) - r * 0.5, g = dot( a, a ) < dot( b, b ) ? a : b; g = abs( g );
+      float e = 0.5 - max( dot( g, vec2( 0.5, 0.866 ) ), g.x ), w = fwidth( p.x ) + 0.02;
+      diffuseColor.rgb = mix( vec3( 0.05 ), vec3( 0.0015 ), mix( smoothstep( 0.1 - w, 0.1 + w, e ), 0.7, clamp( w * 2.0 - 0.3, 0.0, 1.0 ) ) );
+    }`);
+};
 // ضرر ظاهر على الطلاء: خدوش وسواد وانبعاجات تزيد مع كل إصابة. uDmg من ٠ إلى ١
 const worn = (u) => (sh) => {
   Object.assign(sh.uniforms, u);
@@ -80,7 +104,7 @@ const worn = (u) => (sh) => {
       vOP = position;
       float gDn = sin( position.x * 3.1 + uDs ) * sin( position.y * 4.3 + uDs * 1.7 ) + 0.6 * sin( position.z * 3.3 - uDs ) * sin( position.x * 2.1 + position.y * 2.7 );
       transformed += vec3( gDn * 0.09, -abs( gDn ) * 0.06, gDn * 0.05 ) * uDmg;`);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP; uniform float uDmg, uDs; uniform sampler2D uNoise;')
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP; uniform float uDmg, uDs;')
     .replace('#include <color_fragment>', `#include <color_fragment>
       if ( uDmg > 0.01 ) {
         vec4 gs = texture2D( uNoise, vec2( vOP.z * 0.35 + vOP.x * 0.3, vOP.y * 1.9 + vOP.x * 0.8 ) + uDs ), gb = texture2D( uNoise, vOP.zx * vec2( 0.16, 0.2 ) + vOP.y * 0.11 + uDs );
@@ -102,15 +126,15 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
   g.add(body);
   const car = carModel(kind, open, !KART_GFX.coat), own = pt.c === undefined, steel = kind === 'steel' && own;
   const pc = new THREE.Color(own ? FACTORY[charI] : pt.c); if (steel) pc.lerp(new THREE.Color(0xa9b0b8), 0.72);
-  const po = { roughness: pt.r === undefined ? (steel ? 0.34 : 0.24) : pt.r, metalness: pt.m === undefined ? (steel ? 0.85 : 0.4) : pt.m, envMapIntensity: KART_GFX.night ? 1.7 : 0.85, vertexColors: true };
+  const po = { roughness: pt.r === undefined ? (steel ? 0.34 : 0.2) : pt.r, metalness: pt.m === undefined ? (steel ? 0.85 : 0.35) : pt.m, envMapIntensity: KART_GFX.night ? 1.8 : 1.05, vertexColors: true };
   // طلاء بطبقة لامعة فوقه في الجودة العالية
-  const paint = KART_GFX.coat && pt.r === undefined && !steel ? new THREE.MeshPhysicalMaterial({ color: pc, ...po, roughness: Math.max(po.roughness, 0.42), clearcoat: 0.8, clearcoatRoughness: 0.1 }) : STD(pc, po);
+  const paint = KART_GFX.coat && pt.r === undefined && !steel ? new THREE.MeshPhysicalMaterial({ color: pc, ...po, roughness: 0.38, metalness: pt.m === undefined ? 0.55 : pt.m, clearcoat: 1, clearcoatRoughness: 0.03 }) : STD(pc, po);
   const glow = new THREE.MeshBasicMaterial({ color: 0x1a0d08 });
   const head = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xeaf4ff).multiplyScalar(2.2) });
   const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1a14).multiplyScalar(0.9) });
   const chrome = STD(0xc4c8ce, { roughness: 0.2, metalness: 1 });
-  const glass = STD(0x0c1218, { roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.78, envMapIntensity: 1.9, depthWrite: false }); glass.userData.op = 0.78;
-  const tint = glass.clone(); tint.opacity = tint.userData.op = 0.94; tint.side = THREE.DoubleSide;
+  const glass = STD(0x06090c, { roughness: 0.05, metalness: 0.25, transparent: true, opacity: 0.86, envMapIntensity: 1.5, depthWrite: false }); glass.userData.op = 0.86;
+  const tint = glass.clone(); tint.opacity = tint.userData.op = 0.96; tint.side = THREE.DoubleSide;
   // مادة بألوان مخزّنة في الشكل نفسه: وجه المتسابق وملابسه كلها في رسمة واحدة
   const vc = STD(0xffffff, { vertexColors: true, roughness: 0.72 }), vcSide = STD(0xffffff, { vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   const cloth = ch.wear === 'shemagh' ? STD(0xffffff, { map: checkerTex('#ffffff', '#c1121f'), roughness: 0.9 }) : null;
@@ -118,13 +142,13 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
   const add = (geo, mat, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
   const M = { paint, glow, head, tail, chrome, glass, tint, vc, dark: STD(0xffffff, { vertexColors: true, roughness: 0.2, metalness: 0.15 }), plate: new THREE.MeshLambertMaterial({ map: plateTex(charI) }), well: STD(0x050506, { roughness: 1, side: THREE.DoubleSide }),
     trim: STD(kind === 'lamp' ? 0xe2a92e : new THREE.Color(ch.trim).multiplyScalar(0.85), { roughness: 0.3, metalness: 0.75 }), screen: new THREE.MeshBasicMaterial({ color: 0x2f7fb0 }) };
-  for (const k of ['paint', 'glass', 'tint', 'chrome', 'dark', 'trim']) M[k].onBeforeCompile = calm;
+  for (const k of ['paint', 'glass', 'tint', 'chrome', 'trim']) M[k].onBeforeCompile = calm; M.dark.onBeforeCompile = meshy;
   const wear = { uDmg: { value: 0 }, uDs: { value: Math.random() * 7 }, uNoise: U.uNoise }; paint.onBeforeCompile = worn(wear);
   for (const k in car.geos) { const m = add(car.geos[k], M[k], 0, 0, 0); m.userData.keep = true; m.castShadow = k === 'paint' || k === 'dark'; if (k === 'glass' || k === 'tint') m.renderOrder = k === 'glass' ? 2 : 1; }
 
   // السائق في مقعده الأيسر، بحجم يناسب المقصورة
-  const seat = new THREE.Group(), k = open ? 0.8 : (HEAD_FIT[ch.wear] || 0.64) * car.fit; seat.scale.setScalar(k); seat.position.set(car.seat[0], car.seat[1] - 0.95 * k, car.seat[2] + 0.36 * k); body.add(seat);
-  const face = buildDriver(ch, charI, seat, add, { vc, vcSide, cloth, clothSide }), { headG, armsG } = face; if (!open) headG.scale.setScalar(0.98); // نسب أقرب للإنسان داخل السيارة
+  const seat = new THREE.Group(), k = 0.8; if (open) { seat.scale.setScalar(k); seat.position.set(car.seat[0], car.seat[1] - 0.95 * k, car.seat[2] + 0.36 * k); } else seat.position.set(...car.seat); body.add(seat);
+  const face = open ? buildDriver(ch, charI, seat, add, { vc, vcSide, cloth, clothSide }) : buildRacer(ch, seat, add, vc), { headG, armsG } = face;
 
   // العجلات: إطار وجنط، مشتركة بين السيارات من الطراز نفسه
   const wheels = [], W = wheelModel(car.style, !KART_GFX.coat), rubber = STD(0x141416, { roughness: 0.9 }), rim = STD(0xffffff, { vertexColors: true, roughness: 0.3, metalness: 0.75 }); rim.onBeforeCompile = calm;
@@ -202,7 +226,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
 
   // ظل تلامس ناعم تحت السيارة
   SHADOW_TEX = SHADOW_TEX || shadowTexture();
-  const sh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7.6), new THREE.MeshBasicMaterial({ map: SHADOW_TEX, transparent: true, opacity: 0.5, depthWrite: false }));
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 8.2), new THREE.MeshBasicMaterial({ map: SHADOW_TEX, transparent: true, opacity: 0.5, depthWrite: false }));
   sh.rotation.x = -Math.PI / 2;
   sh.rotation.order = 'YXZ';
   // ضوء المصابيح على الطريق ليلاً
@@ -214,6 +238,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
   const mats = new Set();
   body.traverse((o) => { if (o.isMesh) mats.add(o.material); });
   g.children.forEach((c) => { if (wheels.includes(c)) c.traverse((o) => { if (o.isMesh) mats.add(o.material); }); });
+  for (const m of mats) if (m.isMeshStandardMaterial) { m.userData.car = true; m.envMap = KART_GFX.env; }
   return { g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, wear, rear: car.rear, seat, open, mats: [...mats] };
 }
 
@@ -719,7 +744,7 @@ export class Kart {
     this.shadow.visible = this.mesh.visible && vis === 1;
     this.shadow.position.set(this.pos.x, this.gy + 0.09, this.pos.z);
     this.shadow.rotation.set(gp - Math.PI / 2, this.mesh.rotation.y, 0);
-    this.shadow.material.opacity = (KART_GFX.realShadows ? 0.55 : 0.7) / (1 + (this.y + lift) * 0.6);
+    this.shadow.material.opacity = (KART_GFX.realShadows ? 0.86 : 0.86) / (1 + (this.y + lift) * 0.6);
     this.beam.visible = KART_GFX.night && vis === 1;
     // أضواء الفرملة وتوهّج العوادم
     const braking = (this.accelVis || 0) < -9 && Math.abs(this.speed) > 2;
@@ -729,6 +754,7 @@ export class Kart {
 
   // تعابير الوجه: رمش، ونظر نحو المنعطف، وفم يفتح فرحاً أو ألماً، وقماش يرفرف مع السرعة
   updateFace(dt, steer, joy) {
+    if (!this.openTop) return; // خلف الزجاج سائق بخوذة سباق
     const f = this.face, hurt = this.spinT > 0 || this.flags & F.SPIN, open = hurt || joy || this.boostT > 0.25;
     this.blink -= dt; if (this.blink < 0) this.blink = 1.6 + Math.random() * 3.6;
     const want = this.blink < 0.13 ? 1.5 : hurt ? -1.25 : joy ? -0.6 : -0.85;
