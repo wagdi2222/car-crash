@@ -10,6 +10,7 @@ export const CUPS = [
   { id: 'nights', name: 'كأس الليالي', icon: '🌙', courses: ['coast', 'souq', 'night'], card: ['#3f6fd0', '#1d1240'] },
   { id: 'heritage', name: 'كأس الأمجاد', icon: '🏛️', courses: ['petra', 'nile', 'asir'], card: ['#e58a6f', '#2f5a3c'] },
   { id: 'wonders', name: 'كأس العجائب', icon: '✨', courses: ['socotra', 'snow', 'neon'], card: ['#2fc7b8', '#8a1a7a'] },
+  { id: 'travel', name: 'كأس الرحّالة', icon: '🧳', courses: ['shibam', 'marsh', 'blue'], card: ['#e0a868', '#173f94'] },
   { id: 'grand', name: 'الكأس الكبرى', icon: '👑', courses: ['desert', 'coast', 'canyon', 'souq', 'hajar', 'night'], card: ['#e0a520', '#6b2a0c'] },
   { id: 'legends', name: 'كأس الأساطير', icon: '🐉', courses: ['petra', 'socotra', 'nile', 'snow', 'asir', 'neon'], card: ['#7a4ac8', '#141a5a'] },
 ];

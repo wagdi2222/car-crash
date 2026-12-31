@@ -4,6 +4,7 @@ import { rng, canvasTex, textTexture, Builder, crowd } from './scenery.js';
 import { Cut } from './cuts.js';
 import { HeightField, roadHeights } from './terrain.js';
 import { PLACES } from './places.js';
+import { CITIES } from './cities.js';
 import { U, kinded, tiered, skyMaterial, waterMat, horizonTerrain } from './gfx.js';
 
 export const ROAD_W = 24;
@@ -102,7 +103,7 @@ export class Track {
     this.jumpSpots = [];
     this.buildJumps();
     this.b = new Builder(this.group, rng(seed + 1), this.theme);
-    if (PLACES[sc]) PLACES[sc](this);
+    if (PLACES[sc] || CITIES[sc]) (PLACES[sc] || CITIES[sc])(this);
     else ({ desert: () => this.sceneryDesert(), souq: () => this.scenerySouq(), coast: () => this.sceneryCoast(), canyon: () => this.sceneryCanyon(), mountain: () => this.sceneryMountain() })[this.theme.scenery]();
     this.b.scatter(this.theme, (rr) => this.scatterSpot(rr));
     for (const i of course.boxes) {

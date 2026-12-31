@@ -7,7 +7,7 @@ const KINDS = {
   sand: { icon: '🌪️', on: 'عاصفة رملية! انتبه للطريق', off: 'هدأت العاصفة ☀️', grip: 0.8, fog: 0.2, col: 0xc08a50, night: 0x3a2818, expo: 0.92, tint: 'rgba(196,136,70,.34)' },
   snow: { icon: '🌨️', on: 'عاصفة ثلجية! الطريق متجمد', off: 'هدأت العاصفة ☀️', grip: 0.62, fog: 0.26, col: 0xd5dfe8, night: 0x2a3442, expo: 0.95, tint: 'rgba(225,235,245,.26)' },
 };
-const PLACE = { desert: 'sand', night: 'sand', canyon: 'sand', petra: 'sand', nile: 'sand', souq: 'rain', coast: 'rain', hajar: 'rain', asir: 'rain', socotra: 'rain', neon: 'rain', snow: 'snow' };
+const PLACE = { desert: 'sand', night: 'sand', canyon: 'sand', petra: 'sand', nile: 'sand', souq: 'rain', coast: 'rain', hajar: 'rain', asir: 'rain', socotra: 'rain', neon: 'rain', snow: 'snow', shibam: 'sand', marsh: 'rain', blue: 'rain' };
 export const wxIcon = (id) => (PLACE[id] ? KINDS[PLACE[id]].icon : '');
 
 // موعد العاصفة: يختاره المضيف ويرسله للجميع

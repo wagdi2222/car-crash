@@ -28,6 +28,13 @@ export const STAGES = [
   { id: 's22', name: 'ليلة الأضواء', course: 'lights', goal: 'hits', n: [4, 7, 10], diff: 'hard' },
   { id: 's23', name: 'سرعة المستقبل', course: 'neon', goal: 'place', diff: 'hard' },
   { id: 's24', name: 'بطل الأبطال', course: 'neon', goal: 'duel', skill: 1.05, boss: true },
+  // طريق الرحّالة
+  { id: 's25', name: 'بين أبراج الطين', course: 'shibam', goal: 'place', diff: 'normal' },
+  { id: 's26', name: 'صيد الأهوار', course: 'marsh', goal: 'coins', n: [22, 35, 50], diff: 'normal' },
+  { id: 's27', name: 'أزقة زرقاء', course: 'blue', goal: 'drift', n: [8, 13, 20], diff: 'hard' },
+  { id: 's28', name: 'سباق الفجر', course: 'marsh', goal: 'time' },
+  { id: 's29', name: 'قافلة شبام', course: 'shibam', goal: 'place', diff: 'hard' },
+  { id: 's30', name: 'أمير الرحّالة', course: 'blue', goal: 'duel', skill: 1.06, boss: true },
 ];
 const AR = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
 // المطلوب لنجمة ثم اثنتين ثم ثلاث

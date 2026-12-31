@@ -16,6 +16,9 @@ const STYLES = {
   socotra: { bpm: 126, root: 146.83, scale: AJAM, lead: 'oud', beat: 'khaliji', seed: 103 },
   snow: { bpm: 116, root: 174.61, scale: NAHAWAND, lead: 'qanun', beat: 'maqsum', seed: 109 },
   neon: { bpm: 140, root: 130.81, scale: NAHAWAND, lead: 'qanun', beat: 'saidi', seed: 127 },
+  shibam: { bpm: 124, root: 155.56, scale: HIJAZ, lead: 'oud', beat: 'saidi', seed: 151 },
+  marsh: { bpm: 114, root: 146.83, scale: KURD, lead: 'ney', beat: 'maqsum', seed: 163 },
+  blue: { bpm: 134, root: 164.81, scale: AJAM, lead: 'oud', beat: 'maqsum', seed: 179 },
   battle: { bpm: 138, root: 123.47, scale: HIJAZ, lead: 'oud', beat: 'saidi', seed: 67 },
 };
 // د = دُم، ت = تَك، ك = كَ خفيفة (١٦ خطوة)

@@ -492,4 +492,4 @@ export const PLACES = {
   },
 };
 
-export { glow };
+export { glow, L, rock, mesh, box, cyl, put, spot, many, face, beside, along, air };

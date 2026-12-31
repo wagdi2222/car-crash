@@ -8,6 +8,7 @@ export const CUT_W = 6.5; // نصف عرض الممر
 const CUTS = {
   desert: [231, 361, 1, 1], souq: [376, 516, 1, 1], coast: [221, 316, 1, 1], canyon: [86, 186, -1, -1], night: [446, 556, 1, 1], hajar: [126, 226, 1, 1],
   petra: [216, 311, 1, 1], nile: [161, 231, -1, -1], asir: [396, 486, 1, 1], socotra: [171, 266, 1, 1], snow: [121, 206, -1, -1], neon: [241, 316, 1, 1],
+  shibam: [391, 476, 1, 1], marsh: [66, 141, 1, 1], blue: [286, 376, 1, 1],
 };
 const sm = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const ang = (d) => Math.atan2(Math.sin(d), Math.cos(d));

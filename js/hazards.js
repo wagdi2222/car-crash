@@ -18,6 +18,9 @@ export const HAZARDS = {
   asir: { kind: 'cross', model: 'baboon', n: 3, group: 2, speed: 7, r: 1.7, steal: true, tip: 'قرود عسير تسرق دنانيرك! 🐒', hit: 'سرق القرد دنانيرك! 🐒' },
   socotra: { kind: 'cross', model: 'crab', n: 3, group: 1, speed: 6, r: 1.9, tip: 'احذر السرطانات العملاقة! 🦀', hit: 'قرصك السرطان! 🦀' },
   snow: { kind: 'roll', model: 'snowball', n: 3, r: 2.5, tip: 'احذر كرات الثلج! ❄️', hit: 'كرة ثلج! ❄️' },
+  shibam: { kind: 'cross', model: 'ostrich', n: 3, group: 2, speed: 9.5, r: 1.6, tip: 'احذر النعام المسرع! 🐦', hit: 'نعامة مسرعة! 🐦' },
+  marsh: { kind: 'cross', model: 'buffalo', n: 3, group: 2, speed: 4, r: 2.2, tip: 'جواميس الأهوار تعبر الطريق! 🐃', hit: 'صدمت جاموساً! 🐃' },
+  blue: { kind: 'roll', model: 'orange', n: 3, r: 2.3, tip: 'احذر البرتقال المتدحرج! 🍊', hit: 'برتقالة عملاقة! 🍊' },
   neon: { kind: 'slide', n: 3, tip: 'مُرّ من جانب الحواجز الضوئية! ⚡', hit: 'صعقتك الحواجز! ⚡' },
 };
 
@@ -38,7 +41,29 @@ export function legs(put, g, color, hoof, w, l, h, r) {
   g.add(L[0], L[1]);
   return L;
 }
-const MODELS = {
+export const MODELS = {
+  // نعامة تجري على ساقيها
+  ostrich(mat) {
+    const { g, put } = maker(mat), c = 0x241c1a, w = 0xf4efe6, k = 0xd9a08a;
+    put(S(), c, 0, 2.55, -0.1, 0.72, 0.68, 1.05, -0.15); for (const s of [-1, 1]) { put(S(0.62), c, s * 0.55, 2.6, -0.25, 0.4, 0.8, 1.25); put(S(0.36), w, s * 0.62, 2.35, -1.05, 0.5, 0.75, 1); }
+    for (let q = 0; q < 5; q++) put(S(0.32), w, (q - 2) * 0.22, 3.0 + (q % 2) * 0.18, -1.2, 0.8, 1.3, 0.9, -0.5);
+    put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, 2.7, 0.8], [0, 3.3, 1.25], [0, 4.2, 1.2], [0, 4.95, 1.45]].map((p) => new THREE.Vector3(...p))), 12, 0.15, 7), k, 0, 0, 0);
+    put(S(0.28), k, 0, 5.05, 1.55, 0.85, 0.85, 1.15); put(K(0.15, 0.6), 0xe0903a, 0, 5.0, 2.0, 1, 0.9, 0.7, Math.PI / 2); for (const s of [-1, 1]) { put(S(0.1), 0xffffff, s * 0.2, 5.13, 1.68); put(S(0.06), 0x100804, s * 0.25, 5.14, 1.73); }
+    const L = [new THREE.Group(), new THREE.Group()];
+    [-1, 1].forEach((s, q) => { const p = new THREE.Group(); p.position.set(s * 0.34, 2.2, 0); L[q].add(p); put(C(0.27, 0.13, 1.0), k, 0, -0.45, 0, 1, 1, 1, 0.1, 0, 0, p); put(C(0.1, 0.08, 1.3), k, 0, -1.45, 0.02, 1, 1, 1, -0.1, 0, 0, p); put(B(0.3, 0.12, 0.6), 0x6a4a3a, 0, -2.12, 0.22, 1, 1, 1, 0, 0, 0, p); });
+    g.add(L[0], L[1]);
+    return { g, legs: L, stride: 0.75 };
+  },
+  // جاموس الأهوار بقرنين معقوفين
+  buffalo(mat) {
+    const { g, put } = maker(mat), c = 0x3a3432, d = 0x1d1917, h = 0x8a7d6c;
+    put(S(), c, 0, 1.95, -0.1, 0.98, 0.92, 1.75); put(S(0.85), c, 0, 2.25, 0.85, 1, 1, 1); put(S(0.8), c, 0, 2.0, -1.15, 1.05, 1.05, 0.85); put(S(0.52), c, 0, 2.05, 1.9, 0.85, 0.85, 1.25); put(S(0.36), d, 0, 1.85, 2.5, 1, 0.75, 0.75);
+    for (const s of [-1, 1]) { put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0.3, 2.5, 1.75], [0.95, 2.62, 1.5], [1.35, 2.95, 1.1], [1.2, 3.35, 0.85], [0.85, 3.5, 0.85]].map((p) => new THREE.Vector3(p[0] * s, p[1], p[2]))), 12, 0.12, 7), h, 0, 0, 0); put(S(0.2), c, s * 0.62, 2.2, 1.6, 1.6, 0.5, 0.8); put(S(0.09), 0x0a0808, s * 0.4, 2.25, 2.12); }
+    put(C(0.05, 0.07, 1.4), d, 0, 1.7, -1.95, 1, 1, 1, 0.2); put(S(0.13), d, 0, 0.98, -2.1);
+    return { g, legs: legs(put, g, c, d, 0.5, 1.05, 1.45, 0.2), stride: 0.45 };
+  },
+  // برتقالة عملاقة سقطت من عربة البائع
+  orange(mat) { const { g, put } = maker(mat), geo = new THREE.SphereGeometry(2.1, 26, 18); geo.scale(1, 0.95, 1); put(geo, 0xff8a1c, 0, 0, 0); put(C(0.16, 0.22, 0.6), 0x5a3a1c, 0, 2.1, 0); put(S(0.6, 10, 6), 0x3f8a34, 0.55, 2.15, 0, 1.3, 0.16, 0.65, 0, 0.4, 0.2); return { g, r: 2.1 }; },
   camel(mat) {
     const { g, put } = maker(mat), c = 0xc99a5f, d = 0x8a5f33;
     put(S(), c, 0, 3.15, 0, 0.95, 0.9, 1.75); put(S(0.75), c, 0, 4.0, -0.1, 0.8, 1.05, 0.95); put(S(0.3), d, 0, 4.72, -0.1);
@@ -215,7 +240,7 @@ export class Hazards {
         g.position.y += o.walk ? Math.abs(Math.cos(o.d * 0.95 / (o.stride || 0.6))) * 0.09 : 0;
       } else if (k === 'roll') {
         g.visible = o.live;
-        if (o.was && !o.live && o.near) { this.fx.explode(this.p.copy(g.position).setY(1.2), this.cfg.model === 'snowball' ? 0xdfeaf6 : 0xc8764a); }
+        if (o.was && !o.live && o.near) { this.fx.explode(this.p.copy(g.position).setY(1.2), this.cfg.model === 'snowball' ? 0xdfeaf6 : this.cfg.model === 'orange' ? 0xff9a2a : 0xc8764a); }
         o.was = o.live;
         if (o.live) { this.at(g.position, o.idx, o.lat); const h = Math.abs(Math.sin(o.e * 34)) * 1.1 * (1 - o.e); g.position.y += o.r * 0.9 + h + o.drop * 16; const T = this.track.tangents[Math.floor(o.idx)]; g.rotation.set(0, Math.atan2(-T.x, -T.z), 0); g.rotateX(o.e * ROLL_LEN * this.track.length / this.track.N / o.r); if (Math.random() < dt * 14 && o.near) this.fx.dust(this.p.copy(g.position).setY(0.4)); }
       } else if (k === 'fall') {
