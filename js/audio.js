@@ -35,10 +35,17 @@ export class Audio {
   }
 
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { this.sleep(false); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     this.build(new AC());
+  }
+
+  // صمت تام حين تكون اللعبة في الخلفية
+  sleep(on) {
+    const c = this.ctx; if (!c || c.state === 'closed') return;
+    const p = on ? c.suspend() : c.state !== 'running' ? c.resume() : null;
+    if (p && p.catch) p.catch(() => {});
   }
 
   build(c) {

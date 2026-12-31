@@ -140,17 +140,25 @@ function loadCourse(id) {
   mergeStatic(track.group, 170);
   addLights(track.group, track.b.lamps, !!track.theme.night);
   console.info(`[${c.id}] meshes: ${before} → ${countMeshes(track.group)}`);
-  // انعكاسات السماء على البيئة
-  const envScene = new THREE.Scene();
-  envScene.add(new THREE.Mesh(track.env.sky.geometry, track.env.sky.material));
-  envRT = pmrem.fromScene(envScene, 0, 1, 3000);
-  scene.environment = envRT.texture;
+  skyEnv();
   applyQuality();
   carProbe();
   dyn.t = dyn.n = 0; dyn.wait = 2.5;
   KART_GFX.night = !!track.theme.night;
   buildMinimap();
 }
+
+// انعكاسات السماء على البيئة
+function skyEnv() {
+  if (envRT) envRT.dispose();
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(track.env.sky.geometry, track.env.sky.material));
+  envRT = pmrem.fromScene(envScene, 0, 1, 3000);
+  scene.environment = envRT.texture;
+}
+
+// أجهزة الجوال قد تسحب ذاكرة الرسوميات في الخلفية: نعيد بناء الانعكاسات حتى لا تسودّ السيارات
+$('game').addEventListener('webglcontextrestored', () => setTimeout(() => { if (track) { skyEnv(); applyQuality(); carProbe(); } }, 60));
 
 // صورة محيطة حقيقية من فوق الطريق (أسفلت وأفق ومبانٍ وسماء) تنعكس على طلاء السيارات وزجاجها
 let carRT = null;
@@ -215,12 +223,13 @@ function resize() {
 addEventListener('resize', resize);
 
 // ---------- الحالة ----------
+function cleanChar(c) { return Math.abs(Math.floor(+c || 0)) % CHARS.length; }
 const S = {
   mode: 'menu', // menu | lobby | race
   demo: true,
   solo: true,
   name: cleanName(localStorageGet('rimal-name') || ''),
-  char: +(localStorageGet('rimal-char') || 0) % CHARS.length,
+  char: cleanChar(localStorageGet('rimal-char')),
   lobby: [],
   botCount: 5,
   courseId: courseById(localStorageGet('rimal-course') || 'desert').id,
@@ -261,6 +270,7 @@ const isBall = () => isBattle() && S.cur.bmode === 'ball';
 const isMon = () => isBattle() && S.cur.bmode === 'monster';
 // الإقصاء: كل ٢٠ ثانية يخرج صاحب المركز الأخير حتى يبقى واحد
 const KO_FIRST = 30, KO_EVERY = 20;
+const koGap = (alive) => (alive.some((k) => !k.bot) ? KO_EVERY : 2);
 const isKnock = () => !isBattle() && S.cur.rmode === 'knock';
 const isFlag = () => isBattle() && S.cur.bmode === 'flag';
 const GSPEED = { slow: 0.65, normal: 0.8, fast: 1 };
@@ -280,6 +290,12 @@ function stat(key, n = 1) {
   count(key, n).forEach((f, i) => { setTimeout(() => { toast(`🏅 إنجاز جديد: ${f.icon} ${f.name} (+${AR(f.d)})`, 3400); audio.play('lap'); showWallet(); }, 900 + i * 3500); });
 }
 addEventListener('pagehide', flush);
+// الانتقال إلى تطبيق آخر: نُسكت الصوت ونوقف السباق (المضيف يوقفه للجميع لأن جهازه يحرّك الآليين)
+document.addEventListener('visibilitychange', () => {
+  audio.sleep(document.hidden);
+  if (document.hidden && (S.solo || net.isHost) && !S.ended && !S.resultsShown && !stage.mode && !(S.me && S.me.finished)) setPause(true);
+});
+addEventListener('pointerdown', () => { if (audio.ctx && audio.ctx.state !== 'running') audio.sleep(false); });
 const powers = new Powers({ S, fx, audio, projs, isBattle, sameTeam, rsend, stat, toast: (...a) => toast(...a), showMsg: (...a) => showMsg(...a), spawnProj: (d) => spawnProj(d), onHit: (...a) => onHitLocal(...a) });
 const modeLinks = () => ({ S, scene, fx, audio, projs, rsend, stat, soundAt, showMsg, toast, track: () => track, auth: () => S.demo || isAuth() });
 function emote(i) { const k = S.me; if (!k || S.demo || S.adv || !emotes.show(k, i)) return; audio.play('click'); rsend({ t: 'ev', k: 'emo', id: k.id, i }); }
@@ -592,7 +608,7 @@ function updateRace(dt) {
       if (!S.demo && !S.adv) { showMsg('انطلق!', 'go'); audio.play('go'); }
       if (me && S.revT > 0 && S.revT < 0.9) { me.boost(1.3); audio.play('boost'); toast('انطلاقة مثالية! 🔥'); stat('start'); }
       if (!S.demo && !S.adv) audio.cheer(2.2);
-      if (!S.demo && hazards.cfg && hazards.on) setTimeout(() => { if (S.started && !S.demo && S.raceT < 8) toast(hazards.cfg.tip, 2600); }, 1500);
+      if (!S.demo && hazards.cfg && hazards.on) { const hz = hazards; setTimeout(() => { if (hz === hazards && hz.on && S.started && !S.demo && S.raceT < 8) toast(hz.cfg.tip, 2600); }, 1500); }
     }
     inp = NOINPUT;
   } else {
@@ -918,7 +934,7 @@ function eliminate(k) {
 function updateKnock() {
   if (S.ended) return;
   const alive = ranking().filter((k) => !k.out), left = S.koNext - S.raceT, me = S.me, last = alive[alive.length - 1];
-  if (alive.length > 1 && left <= 0 && isAuth()) { knockedOut(last, alive.length - 1); eliminate(last); alive.pop(); S.koNext = S.raceT + (alive.some((k) => !k.bot) ? KO_EVERY : 2); } // لا نُطيل المشاهدة إن لم يبقَ إلا الآليون
+  if (alive.length > 1 && left <= 0 && isAuth()) { knockedOut(last, alive.length - 1); eliminate(last); alive.pop(); S.koNext = S.raceT + koGap(alive); } // لا نُطيل المشاهدة إن لم يبقَ إلا الآليون
   else if (me && last === me && left < 5.9 && Math.ceil(left) !== S.koBeep && left > 0) { S.koBeep = Math.ceil(left); audio.play('beep'); if (S.koBeep === 5) toast('أنت الأخير! تجاوز أحداً قبل انتهاء الوقت 🔥', 2200); }
   if (alive.length > 1 || S.ended) return;
   S.ended = true; S.resultsT = 2.5;
@@ -2290,7 +2306,7 @@ net.onMessage = (m) => {
     case 'hello': {
       if (!net.isHost) return;
       if (S.lobby.length >= MAX_PLAYERS) { net.sendTo(m.from, { t: 'full' }); return; }
-      if (!S.lobby.find((p) => p.id === m.from)) S.lobby.push({ id: m.from, name: cleanName(m.name), char: (+m.char || 0) % CHARS.length, skin: cleanSkin(m.skin), title: cleanTitle(m.title) });
+      if (!S.lobby.find((p) => p.id === m.from)) S.lobby.push({ id: m.from, name: cleanName(m.name), char: cleanChar(m.char), skin: cleanSkin(m.skin), title: cleanTitle(m.title) });
       broadcastLobby();
       break;
     }
@@ -2358,7 +2374,7 @@ net.onMessage = (m) => {
       }
       else if (m.k === 'out') {
         const k = S.karts.get(m.id);
-        if (k && isKnock()) { S.koNext = S.raceT + KO_EVERY; S.koBeep = 9; if (!k.out) knockedOut(k, [...S.karts.values()].filter((o) => !o.out && o !== k).length); if (k === S.me && !k.out) { showMsg('خرجت من السباق! 🔥', 'hit'); audio.play('boom'); } }
+        if (k && isKnock()) { S.koNext = S.raceT + koGap([...S.karts.values()].filter((o) => !o.out && o !== k)); S.koBeep = 9; if (!k.out) knockedOut(k, [...S.karts.values()].filter((o) => !o.out && o !== k).length); if (k === S.me && !k.out) { showMsg('خرجت من السباق! 🔥', 'hit'); audio.play('boom'); } }
         if (k && !k.out) { k.out = true; k.outTime = m.time; k.item = null; k.rolling = 0; fx.explode(k.pos.clone().setY(1), 0xff5a1a); soundAt(k.pos, 'boom'); }
       } else if (m.k === 'box') boxes.take(m.i);
       else if (m.k === 'storm') applyStorm(m.from, m.prog);

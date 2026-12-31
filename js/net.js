@@ -31,6 +31,17 @@ export function makeCode() {
   return s;
 }
 
+// إعادة الاتصال بخادم الربط بمهلة تتضاعف، حتى لا تستهلك البطارية عند انقطاع الإنترنت
+function keepAlive(peer) {
+  let wait = 1000, timer = 0;
+  peer.on('open', () => { wait = 1000; });
+  peer.on('disconnected', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, wait);
+    wait = Math.min(30000, wait * 2);
+  });
+}
+
 export class Net {
   constructor() {
     this.peer = null;
@@ -54,6 +65,7 @@ export class Net {
         const peer = new Peer(PREFIX + code, peerOptions());
         let opened = false;
         peer.on('open', (id) => {
+          if (opened) return; // عودة الاتصال بعد انقطاع
           opened = true;
           this.peer = peer; this.isHost = true; this.id = id; this.code = code;
           resolve(code);
@@ -64,7 +76,7 @@ export class Net {
           if (!opened) { peer.destroy(); reject(err); return; }
           console.warn('peer error', err);
         });
-        peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+        keepAlive(peer);
       };
       tryOpen(0);
     });
@@ -85,7 +97,7 @@ export class Net {
       this.onMessage(msg);
     });
     const gone = () => {
-      if (!this.conns.has(conn.peer)) return;
+      if (this.conns.get(conn.peer) !== conn) return;
       this.conns.delete(conn.peer);
       this.onLeave(conn.peer);
     };
@@ -98,7 +110,11 @@ export class Net {
       const peer = new Peer(peerOptions());
       let done = false;
       const timer = setTimeout(() => { if (!done) { done = true; peer.destroy(); reject(new Error('timeout')); } }, 15000);
+      let linked = false;
+      const lost = () => { if (done && this.peer === peer) this.onDisconnect(); };
       peer.on('open', (id) => {
+        if (linked || done) return; // عودة الاتصال بالخادم: اتصالنا بالمضيف ما زال قائماً
+        linked = true;
         this.peer = peer; this.id = id; this.code = code;
         const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
         conn.on('open', () => {
@@ -108,14 +124,14 @@ export class Net {
           resolve();
         });
         conn.on('data', (msg) => { if (msg && typeof msg === 'object') this.onMessage(msg); });
-        conn.on('close', () => this.onDisconnect());
-        conn.on('error', () => this.onDisconnect());
+        conn.on('close', lost);
+        conn.on('error', lost);
       });
       peer.on('error', (err) => {
         if (!done) { done = true; clearTimeout(timer); peer.destroy(); reject(err); }
         else console.warn('peer error', err);
       });
-      peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+      keepAlive(peer);
     });
   }
 
@@ -136,7 +152,9 @@ export class Net {
   }
 
   close() {
-    if (this.peer) this.peer.destroy();
+    // نفرّغ الحالة أولاً: إغلاقنا بأنفسنا ليس انقطاعاً
+    const peer = this.peer;
     this.peer = null; this.conns.clear(); this.hostConn = null; this.isHost = false;
+    if (peer) peer.destroy();
   }
 }

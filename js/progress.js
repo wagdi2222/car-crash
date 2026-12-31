@@ -25,7 +25,7 @@ export const progress = {
   paints: new Set([0, ...arr(P.p, PAINTS.length)]), flames: new Set([0, ...arr(P.f, FLAMES.length)]),
   rides: new Set([0, ...arr(P.b, RIDES.length)]),
   paint: 0, flame: 0, ride: 0,
-  cups: P.c && typeof P.c === 'object' ? P.c : {}, records: P.r && typeof P.r === 'object' ? P.r : {},
+  cups: Object.fromEntries(Object.entries(P.c && typeof P.c === 'object' ? P.c : {}).filter(([, v]) => v === 1 || v === 2 || v === 3)), records: P.r && typeof P.r === 'object' ? P.r : {},
   // جولة المغامرات: المهمات المنجزة والكنوز المكتشفة
   tales: { done: (P.t && Array.isArray(P.t.d) ? P.t.d : []).filter((x) => typeof x === 'string'), chests: arr(P.t && P.t.c, 40), seen: !!(P.t && P.t.i) },
   stars: P.s && typeof P.s === 'object' ? P.s : {},
