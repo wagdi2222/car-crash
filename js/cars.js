@@ -70,12 +70,25 @@ const mir = (g) => g.map((r) => r.map((p) => [-p[0], p[1], p[2]]));
 
 // دمج أشكال لها المادة نفسها (بألوان عند الحاجة)
 const tc = new THREE.Color();
+// دمج الرؤوس المتطابقة: ثلث العمل على معالج الرسوم للشكل نفسه تماماً
+function weld(g) {
+  const at = ['position', 'normal', 'color'].map((k) => g.attributes[k]).filter(Boolean).map((a) => a.array), n = at[0].length / 3, bits = at.map((a) => new Int32Array(a.buffer, a.byteOffset, a.length));
+  let cap = 1; while (cap < n * 2) cap *= 2; const tab = new Int32Array(cap).fill(-1), first = new Int32Array(n), idx = new Uint32Array(n); let m = 0;
+  const same = (i, j) => { for (const b of bits) if (b[i * 3] !== b[j * 3] || b[i * 3 + 1] !== b[j * 3 + 1] || b[i * 3 + 2] !== b[j * 3 + 2]) return false; return true; };
+  for (let i = 0; i < n; i++) {
+    let h = 17; for (const b of bits) for (let k = 0; k < 3; k++) h = Math.imul(h ^ b[i * 3 + k], 0x5bd1e995) ^ (h >>> 13);
+    h = (h ^ (h >>> 15)) & (cap - 1); while (tab[h] >= 0 && !same(first[tab[h]], i)) h = (h + 1) & (cap - 1);
+    if (tab[h] < 0) { tab[h] = m; first[m++] = i; } idx[i] = tab[h];
+  }
+  const r = new THREE.BufferGeometry(); ['position', 'normal', 'color'].forEach((k) => { const a = g.attributes[k]; if (!a) return; const o = new Float32Array(m * 3); for (let i = 0; i < m; i++) for (let c = 0; c < 3; c++) o[i * 3 + c] = a.array[first[i] * 3 + c]; r.setAttribute(k, new THREE.BufferAttribute(o, 3)); });
+  r.setIndex(new THREE.BufferAttribute(m < 65536 ? new Uint16Array(idx) : idx, 1)); return r;
+}
 function merge(list, colors, uvs) {
   let n = 0; const P = list.map((e) => { let g = e.g.index ? e.g.toNonIndexed() : e.g; if (e.m) { if (g === e.g) g = g.clone(); g.applyMatrix4(e.m); } n += g.attributes.position.count; return g; });
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = colors ? new Float32Array(n * 3) : null; let o = 0;
   P.forEach((g, i) => { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); const c = g.attributes.position.count; if (col && g.attributes.color) col.set(g.attributes.color.array, o * 3); else if (col) { tc.set(list[i].c === undefined ? 0xffffff : list[i].c); for (let k = 0; k < c; k++) { col[(o + k) * 3] = tc.r; col[(o + k) * 3 + 1] = tc.g; col[(o + k) * 3 + 2] = tc.b; } } o += c; });
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  if (uvs) { const uv = new Float32Array(n * 2); let q = 0; for (const g2 of P) { uv.set(g2.attributes.uv.array, q); q += g2.attributes.uv.count * 2; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
+  let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (!uvs) g = weld(g); else { const uv = new Float32Array(n * 2); let q = 0; for (const g2 of P) { uv.set(g2.attributes.uv.array, q); q += g2.attributes.uv.count * 2; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
   g.userData.shared = true; // مشتركة بين كل السيارات من هذا الطراز، لا تُحذف مع السيارة
   return g;
 }
@@ -330,6 +343,29 @@ function build(kind, open, lite) {
   if (s.wing) { const z = s.R + 0.06, y = belt(z) + (s.wing > 1 ? 0.4 : 0.18), w = s.wing > 1 ? 2.5 : 2.1, foil = side([[-0.2, 0.03], [-0.12, 0.045], [0.08, 0.03], [0.2, 0], [0.05, -0.012], [-0.12, 0.01]], w); add(s.wing > 1 ? 'trim' : 'dark', foil, 0, y, z - 0.02, [0.1, 0, 0]); both((q) => { add('dark', box(0.035, y - belt(z) + 0.04, 0.2), q * 0.62, (y + belt(z)) / 2, z + 0.02, [0.2, 0, 0]); if (s.wing > 1) add('paint', rbox(0.04, 0.22, 0.48, 0.015), q * w / 2, y, z - 0.02); }); }
   if (s.lip) SK.grid(range(0, 1, 3).map((t) => NU.filter((u) => Math.abs(u) < 0.93).map((u) => { const p = topP(s.R + 0.16 * (1 - t), u); return [p[0], p[1] + 0.05 * t * t * (1 - Math.pow(Math.abs(u), 6)), p[2] - 0.03 * t]; })), [0, 1, 0]);
   if (s.roofWing && !open) { const p = cabP(s.rr - 0.22, 1); add('paint', rbox(p[0] * 1.88, 0.045, 0.44, 0.02), 0, p[1] + 0.15, s.rr - 0.26, [-0.06, 0, 0]); add('dark', rbox(0.34, 0.02, 0.03, 0.008), 0, p[1] + 0.135, s.rr - 0.485, null, 0x7a0a10); }
+  // شاحنة الفولاذ: عدّة رحلات البر
+  if (sharp) {
+    for (const q of [1, -1]) topLine(range(zf + 0.03, s.F - 0.12, 6).map((z) => [z, q * 0.86])); topLine(range(-0.86, 0.86, 8).map((u) => [s.F - 0.12, u])); topLine(range(-0.86, 0.86, 8).map((u) => [zf + 0.05, u]));
+    // فتحة تهوية وسط الغطاء
+    for (let k = 0; k < 5; k++) { const z = mix(zf + 0.35, zf + 0.75, k / 4), p = topP(z, 0, 0.014); add('dark', box(0.9 - k * 0.08, 0.02, 0.05), 0, p[1], z, [0.35, 0, 0]); }
+    // مصد أمامي بقضبان وخطافي سحب وصفيحة حماية
+    const pf = endP(1, 0, sill + 0.12, 0.05), zB = pf[2] + 0.06;
+    add('dark', rbox(1.5, 0.12, 0.16, 0.03), 0, sill + 0.2, zB); add('chrome', rbox(1.1, 0.16, 0.05, 0.02), 0, sill + 0.05, zB - 0.02, [0.5, 0, 0]);
+    add('dark', new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-0.5, 0.24], [-0.42, 0.52], [0.42, 0.52], [0.5, 0.24]].map(([x, y]) => new THREE.Vector3(x, sill + y, zB + 0.02)), false, 'catmullrom', 0.12), 20, 0.034, 8));
+    both((q) => { add('trim', new THREE.TorusGeometry(0.055, 0.018, 6, 14), q * 0.62, sill + 0.13, zB + 0.07, [0, Math.PI / 2, 0]); for (const i of [0, 1]) for (let k = 0; k < 5; k++) { const a = Math.PI * (0.14 + 0.18 * k), z = s.wz[i] + Math.cos(a) * AR[i] * 1.06, y = s.r[i] + Math.sin(a) * AR[i] * 0.93; add('chrome', new THREE.SphereGeometry(0.014, 6, 4), q * (half(z, y) + 0.026), y, z); } });
+    // عتبة جانبية، ومساحة زجاج واحدة كبيرة
+    both((q) => { const x = q * (half(0, sill) + 0.07); add('dark', rbox(0.16, 0.05, 2.3, 0.02), x, sill - 0.03, 0.05); for (const z of [-0.8, 0.9]) add('dark', box(0.2, 0.04, 0.06), x - q * 0.1, sill, z); });
+    if (!open) {
+      add('dark', new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...cabP(zf - 0.08, -0.5, 0.03)), new THREE.Vector3(...cabP(zf - 0.62, 0.42, 0.03))), 1, 0.014, 5));
+      // قضيب إضاءة على السقف
+      const pr = cabP(s.rf, 0), y = pr[1] + 0.085, z = s.rf - 0.1; add('dark', rbox(1.36, 0.1, 0.12, 0.03), 0, y, z); for (let k = 0; k < 7; k++) { add('chrome', new THREE.TorusGeometry(0.036, 0.007, 5, 14), -0.54 + k * 0.18, y, z + 0.064); add('head', new THREE.CircleGeometry(0.022, 10), -0.54 + k * 0.18, y, z + 0.066); } both((q) => add('dark', box(0.05, 0.1, 0.08), q * 0.6, y - 0.07, z));
+      // غطاء الصندوق: ألواح متراكبة، وعارضتا حمل
+      for (let k = 0; k < 9; k++) { const zz = mix(zr + 0.18, s.rr - 0.1, k / 8), a = cabP(zz, 0.86, 0.012), b = cabP(zz, 0, 0.012); add('dark', box(a[0] * 2, 0.012, 0.03), 0, b[1], zz, [-Math.atan2(roof(zz + 0.1) - roof(zz - 0.1), 0.2), 0, 0], 0x2b2e33); }
+      for (const zz of [mix(zr, s.rr, 0.3), mix(zr, s.rr, 0.75)]) { const a = cabP(zz, 0.95, 0); add('dark', cyl(0.028, 0.028, a[0] * 2, 8), 0, a[1] + 0.13, zz, [0, 0, Math.PI / 2]); both((q) => add('dark', box(0.05, 0.16, 0.07), q * a[0] * 0.96, a[1] + 0.05, zz)); }
+    }
+    // مصد خلفي بدرجة وضوءا رجوع
+    const pb = endP(-1, 0, sill + 0.1, 0.05); add('dark', rbox(1.9, 0.07, 0.24, 0.02), 0, sill + 0.2, pb[2] - 0.05); add('chrome', rbox(0.5, 0.012, 0.16, 0.004), 0, sill + 0.24, pb[2] - 0.05); pair('dark#d8d8d8', -1, 0.62, 0.74, sill + 0.08, sill + 0.13, 0.06, 2); pair('dark#c86a10', -1, 0.76, 0.86, sill + 0.08, sill + 0.13, 0.06, 2);
+  }
   // المرايا: غطاء بلون السيارة وقاعدة سوداء وزجاج عاكس
   both((q) => { const z = s.side[1] - 0.24, b = belt(z), x = cb(z), sq = sharp || boxy; add('paint', sq ? rbox(0.24, 0.17, 0.12, 0.03) : new THREE.SphereGeometry(0.11, 16, 10), q * (x + 0.17), b + 0.125, z, [0, q * 0.12, 0], 0, sq ? null : [1.15, 0.66, 0.72]); add('dark', sq ? box(0.2, 0.03, 0.1) : new THREE.SphereGeometry(0.105, 14, 8, 0, 6.3, 1.7, 1.45), q * (x + 0.17), b + (sq ? 0.035 : 0.115), z, null, 0, sq ? null : [1.15, 0.72, 0.74]); add('chrome', new THREE.CircleGeometry(0.085, 16), q * (x + 0.17), b + 0.125, z - (sq ? 0.063 : 0.068), [0, Math.PI, 0], 0, [1.1, sq ? 0.8 : 0.62, 1]); add('dark', box(0.16, 0.026, 0.05), q * (x + 0.03), b + 0.05, z, [0, 0, q * 0.3]); });
   // إضافات سيارة البر: حامل سقف، عجلة احتياطية، شبك
@@ -364,6 +400,25 @@ function build(kind, open, lite) {
 }
 // مقطع جانبي (ع، ص) يُمدّ بالعرض
 function side(pts, w) { const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map((p) => new THREE.Vector2(p[0], p[1]))), { depth: w, bevelEnabled: false }); g.translate(0, 0, -w / 2); g.rotateY(-Math.PI / 2); return g; }
+// نسخة بعيدة: تُجمع الرؤوس المتقاربة ذات الاتجاه نفسه، فتختفي التفاصيل الدقيقة ويبقى الشكل
+function coarse(g, cell) {
+  const P = g.attributes.position, N = g.attributes.normal, C = g.attributes.color, I = g.index, n = I ? I.count : P.count, map = new Map(), pos = new Map(), out = [], idx = [], q = (v) => Math.round(v / cell), mg = (i) => C && C.getX(i) > 0.8 && C.getY(i) < 0.1 && C.getZ(i) > 0.8; // لون الشبك السداسي يصير أسود من بعيد
+  const id = (i) => {
+    const pk = q(P.getX(i)) + ',' + q(P.getY(i)) + ',' + q(P.getZ(i)); let p = pos.get(pk); if (!p) pos.set(pk, p = [0, 0, 0, 0]); p[0] += P.getX(i); p[1] += P.getY(i); p[2] += P.getZ(i); p[3]++;
+    const x = N.getX(i), y = N.getY(i), z = N.getZ(i), k = pk + (Math.abs(y) > 0.75 ? (y > 0 ? 'u' : 'd') : Math.abs(x) > Math.abs(z) ? (x > 0 ? 'r' : 'l') : z > 0 ? 'f' : 'b') + (mg(i) ? 'm' : ''); let e = map.get(k);
+    if (!e) { e = { i: out.length, p, n: [0, 0, 0], c: [0, 0, 0], w: 0 }; map.set(k, e); out.push(e); }
+    e.n[0] += x; e.n[1] += y; e.n[2] += z; e.w++; if (C && !mg(i)) { e.c[0] += C.getX(i); e.c[1] += C.getY(i); e.c[2] += C.getZ(i); } return e;
+  };
+  const seen = new Set();
+  for (let t = 0; t < n; t += 3) { const v = [0, 1, 2].map((j) => id(I ? I.getX(t + j) : t + j)), [a, b, c] = v; if (a.p === b.p || b.p === c.p || a.p === c.p) continue; const k = [a.i, b.i, c.i].sort((x, y) => x - y).join(); if (seen.has(k)) continue; seen.add(k); idx.push(a.i, b.i, c.i); }
+  const r = new THREE.BufferGeometry(), f = (fn) => new THREE.Float32BufferAttribute(out.flatMap(fn), 3);
+  r.setAttribute('position', f((e) => [e.p[0] / e.p[3], e.p[1] / e.p[3], e.p[2] / e.p[3]])); r.setAttribute('normal', f((e) => { const l = Math.hypot(...e.n) || 1; return e.n.map((v) => v / l); })); if (C) r.setAttribute('color', f((e) => e.c.map((v) => v / e.w)));
+  r.setIndex(idx); r.userData.shared = true; return r;
+}
+const FAR = {};
+// الأجزاء التي تُرى من بعيد فقط
+export const farModel = (kind, open) => { const k = kind + (open ? '+' : ''); if (FAR[k]) return FAR[k]; const m = carModel(kind, open, true), o = {}; for (const g of ['paint', 'dark', 'glass', 'tint', 'head', 'tail', 'chrome', 'trim']) if (m.geos[g]) o[g] = coarse(m.geos[g], g === 'head' || g === 'tail' ? 0.05 : 0.11); return (FAR[k] = o); };
+export const farWheel = (style) => { const k = 'w' + style; if (FAR[k]) return FAR[k]; const w = wheelModel(style, true); return (FAR[k] = { tire: coarse(w.tire, 0.2), rim: coarse(w.rim, 0.16) }); };
 const CACHE = {};
 export const carModel = (kind, open, lite) => { const k = kind + (open ? '+' : '') + (lite ? '-' : ''); return CACHE[k] || (CACHE[k] = build(kind, open, lite)); };
 

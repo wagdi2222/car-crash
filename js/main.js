@@ -235,6 +235,7 @@ const S = {
   // خيارات اللعب: فرق، ونوع المعركة (أرواح أو اخطف الراية)
   teams: localStorageGet('rimal-teams') === '1',
   bmode: BMODES.includes(localStorageGet('rimal-bmode')) ? localStorageGet('rimal-bmode') : 'points',
+  rmode: localStorageGet('rimal-rmode') === 'knock' ? 'knock' : 'laps', // لفات أو إقصاء
   cur: { teams: false, bmode: 'lives' }, // خيارات السباق الجاري
   paused: false, resumeT: 0, pauseBy: '',
   racing: false, // هل يجري سباق في الغرفة (للمضيف)
@@ -258,6 +259,9 @@ const stageNow = () => (S.solo && !S.demo && S.run.type === 'stage' ? S.run.st :
 const isTime = () => S.solo && (S.run.type === 'time' || (S.run.type === 'stage' && S.run.st.goal === 'time'));
 const isBall = () => isBattle() && S.cur.bmode === 'ball';
 const isMon = () => isBattle() && S.cur.bmode === 'monster';
+// الإقصاء: كل ٢٠ ثانية يخرج صاحب المركز الأخير حتى يبقى واحد
+const KO_FIRST = 30, KO_EVERY = 20;
+const isKnock = () => !isBattle() && S.cur.rmode === 'knock';
 const isFlag = () => isBattle() && S.cur.bmode === 'flag';
 const GSPEED = { slow: 0.65, normal: 0.8, fast: 1 };
 // سرعة المعركة ثابتة وهادئة للجميع حتى ترى خصمك وتصوّب عليه
@@ -317,6 +321,9 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
   if (isMon()) S.cur.teams = false;
   S.ended = false;
   S.battleT = BATTLE_TIME;
+  if (roster.length < 2 || demo) S.cur.rmode = 'laps';
+  if (isKnock()) S.cur.teams = false;
+  S.koNext = KO_FIRST; S.koBeep = 9;
   const mine = myId();
   roster.forEach((r, slot) => {
     const isMe = !demo && r.id === mine;
@@ -396,7 +403,7 @@ function startIntro() {
   el.querySelector('b').textContent = c.name;
   const sg = stageNow();
   if (sg) { el.querySelector('b').textContent = `المرحلة ${AR(STAGES.indexOf(sg) + 1)}: ${sg.name}`; el.querySelector('small').textContent = `${GOALS[sg.goal].icon} ${GOALS[sg.goal].text(sg)}`; }
-  else el.querySelector('small').textContent = (cup ? `${cup.cup.name} · السباق ${AR(cup.i + 1)} من ${AR(cup.cup.courses.length)}` : S.solo && S.run.type === 'time' ? 'ضد الوقت' : S.adv ? 'جولة المغامرات' : c.place) + (isBattle() ? '' : ` · ${AR(LAPS)} لفات`);
+  else el.querySelector('small').textContent = (cup ? `${cup.cup.name} · السباق ${AR(cup.i + 1)} من ${AR(cup.cup.courses.length)}` : S.solo && S.run.type === 'time' ? 'ضد الوقت' : S.adv ? 'جولة المغامرات' : c.place) + (isBattle() ? '' : isKnock() ? ' · 🔥 إقصاء' : ` · ${AR(LAPS)} لفات`);
   $('intro-skip').classList.toggle('hidden', !S.solo);
 }
 function endIntro() { S.introT = 0; document.body.classList.remove('intro-on'); }
@@ -535,6 +542,7 @@ function ranking() {
     return [...S.karts.values()].sort((a, b) => (a.out - b.out) || (b.lives - a.lives) || (b.hits - a.hits) || (b.outTime - a.outTime));
   }
   return [...S.karts.values()].sort((a, b) => {
+    if (a.out || b.out) return (a.out - b.out) || (b.outTime - a.outTime);
     if (a.finished && b.finished) return a.finishTime - b.finishTime;
     if (a.finished) return -1;
     if (b.finished) return 1;
@@ -628,6 +636,7 @@ function updateRace(dt) {
   powers.update(dt);
   if (track.cut && track.cut.ok) updateCut(dt, me);
   if (isBattle() && S.started && !S.adv) checkBattleEnd(dt, rank);
+  if (isKnock() && S.started && !S.demo) updateKnock();
 
   // تصادم السيارات
   const arr = [...S.karts.values()];
@@ -659,7 +668,7 @@ function updateRace(dt) {
     }
   }
 
-  if (S.started && hazards.cfg && hazards.on) for (const k of S.karts.values()) if (k.owned && !k.finished) hazardHit(k);
+  if (S.started && hazards.cfg && hazards.on) for (const k of S.karts.values()) if (k.owned && !k.finished && !k.out) hazardHit(k);
   projs.update(dt, S.karts);
   // الإصابات تُحسب على السيارات التي نملكها فقط
   for (const k of S.karts.values()) {
@@ -715,6 +724,7 @@ function updateRace(dt) {
   // والسيارات الملاصقة للكاميرا تُخفى حتى لا تحجب الرؤية
   for (const k of S.karts.values()) {
     const d = Math.hypot(k.pos.x - camera.position.x, k.pos.z - camera.position.z);
+    k.setFar(k !== me && d > (k.far ? 46 : 52));
     if (!k.openTop) k.seat.visible = d < 34; // السائق خلف الزجاج المظلل لا يُرى من بعيد
     if (k.label) k.label.visible = d > 16;
     if (k.marker && k.ghoul !== k.ghoulMark) { k.ghoulMark = k.ghoul; k.marker.material.color.set(k.ghoul ? 0x55ff66 : 0xffffff); k.marker.scale.setScalar(k.ghoul ? 0.085 : 0.055); }
@@ -896,12 +906,28 @@ function eliminate(k) {
     if (S.solo) {
       // لا داعي للمشاهدة في اللعب الفردي: تنتهي المعركة وتظهر النتائج
       S.ended = true;
-      grant(ranking().indexOf(k));
-      showMsg('خسرت! انتهت المعركة', 'hit');
+      const pos = ranking().indexOf(k); grant(pos);
+      showMsg(isKnock() ? `خرجت في المركز ${ORD[pos]}` : 'خسرت! انتهت المعركة', 'hit');
       S.resultsT = 2;
-    } else showMsg('خرجت من المعركة!', 'hit');
+    } else showMsg(isKnock() ? 'خرجت من السباق! 🔥' : 'خرجت من المعركة!', 'hit');
   }
   else soundAt(k.pos, 'boom');
+}
+
+// الإقصاء: المضيف وحده يقرر من يخرج، والبقية تصلهم الرسالة
+function updateKnock() {
+  if (S.ended) return;
+  const alive = ranking().filter((k) => !k.out), left = S.koNext - S.raceT, me = S.me, last = alive[alive.length - 1];
+  if (alive.length > 1 && left <= 0 && isAuth()) { knockedOut(last, alive.length - 1); eliminate(last); alive.pop(); S.koNext = S.raceT + KO_EVERY; }
+  else if (me && last === me && left < 5.9 && Math.ceil(left) !== S.koBeep && left > 0) { S.koBeep = Math.ceil(left); audio.play('beep'); if (S.koBeep === 5) toast('أنت الأخير! تجاوز أحداً قبل انتهاء الوقت 🔥', 2200); }
+  if (alive.length > 1 || S.ended) return;
+  S.ended = true; S.resultsT = 2.5;
+  const win = alive[0]; if (win === me) { showMsg('بقيت وحدك! فزت 🏆', 'go'); if (!stageNow()) audio.play('win'); fx.confetti(me.pos); me.cheer = 60; stat('knock'); } else if (win) showMsg(`الفائز: ${win.name}`, 'go');
+  if (me) grant(ranking().indexOf(me));
+}
+function knockedOut(k, left) {
+  if (k !== S.me) toast(left > 1 ? `🔥 خرج ${k.name}! بقي ${AR(left)}` : `🔥 خرج ${k.name}!`, 2000);
+  if (left === 2) { audio.finalLap(); if (S.me && !S.me.out && k !== S.me) showMsg('المواجهة الأخيرة!', 'lap'); }
 }
 
 function checkBattleEnd(dt, rank) {
@@ -1295,15 +1321,16 @@ function applySwarm(from, x, z) {
 function checkLap(k) {
   if (k.finished) return;
   const lap = Math.floor(k.prog / track.N) + 1;
-  if (k === S.me && lap > S.lastLap && lap <= LAPS) {
+  const ko = isKnock();
+  if (k === S.me && lap > S.lastLap && (ko || lap <= LAPS)) {
     S.lastLap = lap;
     const lt = S.raceT - S.lapT; S.lapT = S.raceT; S.laps.push(lt);
-    showMsg(lap === LAPS ? 'اللفة الأخيرة!' : `اللفة ${AR(lap)}`, 'lap');
+    showMsg(lap === LAPS && !ko ? 'اللفة الأخيرة!' : `اللفة ${AR(lap)}`, 'lap');
     toast(`زمن اللفة ${fmtTime(lt)}${S.laps.length > 1 && lt <= Math.min(...S.laps) ? ' ⚡ الأسرع' : ''}`);
     audio.play('lap'); audio.cheer(1.2);
-    if (lap === LAPS) audio.finalLap();
+    if (lap === LAPS && !ko) audio.finalLap();
   }
-  if (k.prog >= LAPS * track.N) {
+  if (k.prog >= LAPS * track.N && !ko) {
     k.finished = true;
     k.finishTime = S.raceT;
     rsend({ t: 'ev', k: 'fin', id: k.id, time: k.finishTime });
@@ -1485,6 +1512,11 @@ function updateHUD(rank, dt) {
   } else if (battle) {
     $('lap').innerHTML = isBall() ? `${TEAMS[0].icon} ${AR(MODE.score[0])} ⚽ ${AR(MODE.score[1])} ${TEAMS[1].icon}` : isMon() ? `${me.ghoul ? '👹 أنت الوحش!' : '👹 ' + '▮'.repeat(MODE.hp) + '▯'.repeat(GHOUL_HP - MODE.hp)} · 🎯 ${AR(me.hits)}` : isPoints() ? `🎯 ${AR(me.hits)} / ${AR(POINTS_TO_WIN)}` : isFlag() ? (FLAG && FLAG.carrier === me.id ? '🚩 معك الراية!' : `🚩 ${AR(FLAG ? FLAG.score[me.team] : 0)} / ${AR(CAPS_TO_WIN)}`) : me.out ? 'تشاهد المعركة 👀' : hearts(me.lives) + '🖤'.repeat(Math.max(0, (stageNow() ? MAX_LIVES : LIVES) - me.lives));
     $('time').textContent = isMon() ? `الدور ${AR(Math.min(MODE.total, MODE.i + 1))}/${AR(MODE.total)} · ${AR(Math.ceil(MODE.t))}` : fmtTime(Math.max(0, S.battleT)).slice(0, -3);
+  } else if (isKnock()) {
+    const alive = rank.filter((k) => !k.out).length, left = Math.max(0, S.koNext - S.raceT), hot = !S.ended && !me.out && left < 6 && rank[alive - 1] === me;
+    $('lap').innerHTML = `🔥 بقي <b>${AR(alive)}</b>`;
+    $('time').textContent = S.ended || alive < 2 ? fmtTime(S.raceT) : `الإقصاء بعد ${AR(Math.ceil(left))}`;
+    S.koHot = hot;
   } else {
     const lap = Math.min(LAPS, Math.max(1, Math.floor(me.prog / track.N) + 1));
     $('lap').innerHTML = `اللفة <b>${AR(lap)}</b>/${AR(LAPS)}`;
@@ -1502,7 +1534,7 @@ function updateHUD(rank, dt) {
   }
   const solo1 = isTime();
   updateGoal();
-  $('pos').classList.toggle('hidden', solo1 || !!S.adv); $('coins').classList.toggle('hidden', battle && !S.adv); if (!S.adv) $('time').classList.remove('low');
+  $('pos').classList.toggle('hidden', solo1 || !!S.adv); $('coins').classList.toggle('hidden', battle && !S.adv); if (!S.adv) $('time').classList.toggle('low', isKnock() && !!S.koHot); $('hud').classList.toggle('kohot', isKnock() && !!S.koHot);
   if (coinKey !== me.coins) { const el = $('coins'); el.lastElementChild.textContent = AR(me.coins); el.classList.toggle('full', me.coins >= MAX_COINS); el.classList.remove('pop'); void el.offsetWidth; if (me.coins > coinKey) el.classList.add('pop'); coinKey = me.coins; }
   // السلاح
   const box = $('item');
@@ -1599,7 +1631,7 @@ function updateHUD(rank, dt) {
   standT -= dt;
   if (standT <= 0) {
     standT = 0.3;
-    $('standings').innerHTML = rank.map((k, i) => `<li class="${k === me ? 'me' : ''}"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${AR(i + 1)}. ${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon : ''}${esc(k.name)}${isBall() ? (k.caps ? ' ⚽' + AR(k.caps) : '') : isMon() ? (k.ghoul ? ' 👹' : '') + ' ' + AR(k.hits) : isPoints() ? ' 🎯' + AR(k.hits) : isFlag() ? (FLAG && FLAG.carrier === k.id ? ' 🚩' : '') : battle ? ' ' + (k.out ? '💀' : hearts(k.lives)) : k.finished ? ' 🏁' : ''}</li>`).join('');
+    $('standings').innerHTML = rank.map((k, i) => `<li class="${k === me ? 'me' : ''}"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${AR(i + 1)}. ${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon : ''}${esc(k.name)}${isKnock() ? (k.out ? ' 🔥' : '') : isBall() ? (k.caps ? ' ⚽' + AR(k.caps) : '') : isMon() ? (k.ghoul ? ' 👹' : '') + ' ' + AR(k.hits) : isPoints() ? ' 🎯' + AR(k.hits) : isFlag() ? (FLAG && FLAG.carrier === k.id ? ' 🚩' : '') : battle ? ' ' + (k.out ? '💀' : hearts(k.lives)) : k.finished ? ' 🏁' : ''}</li>`).join('');
   }
   drawMinimap();
   // النتائج
@@ -1645,7 +1677,7 @@ function renderResults(rank) {
   $('res-list').innerHTML = rank.map((k, i) => `<tr class="${k === S.me ? 'me' : ''}">
     <td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : AR(i + 1)}</td>
     <td><span class="nm"><i style="background:#${new THREE.Color(k.color).getHexString()}"></i>${S.cur.teams && k.team >= 0 ? TEAMS[k.team].icon + ' ' : ''}${esc(k.name)}${k.bot ? ' <small>(آلي)</small>' : ''}${k.title || (k === S.me && titleText(myTitle())) ? ` <small class="ttl">${k.title || titleText(myTitle())}</small>` : ''}</span></td>
-    <td>${isBall() ? `<span dir="rtl">⚽ ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isMon() ? `<span dir="rtl"><b>${AR(k.hits)}</b> نقطة</span>` : isPoints() ? `<span dir="rtl">🎯 ${AR(k.hits)} · 💥 ${AR(k.deaths)}</span>` : isFlag() ? `<span dir="rtl">🚩 ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isBattle() ? `<span dir="rtl">${k.out ? '💀 خرج' : hearts(k.lives)} · 🎯 ${AR(k.hits)}</span>` : k.finished ? fmtTime(k.finishTime) : '<small>في السباق…</small>'}</td></tr>`).join('');
+    <td>${isBall() ? `<span dir="rtl">⚽ ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isMon() ? `<span dir="rtl"><b>${AR(k.hits)}</b> نقطة</span>` : isPoints() ? `<span dir="rtl">🎯 ${AR(k.hits)} · 💥 ${AR(k.deaths)}</span>` : isFlag() ? `<span dir="rtl">🚩 ${AR(k.caps)} · 🎯 ${AR(k.hits)}</span>` : isBattle() ? `<span dir="rtl">${k.out ? '💀 خرج' : hearts(k.lives)} · 🎯 ${AR(k.hits)}</span>` : isKnock() ? `<span dir="rtl">${k.out ? '🔥 خرج عند ' + fmtTime(k.outTime).slice(0, -3) : S.ended && rank.filter((o) => !o.out).length < 2 ? '🏆 صمد للنهاية' : '<small>ما زال يتسابق…</small>'}</span>` : k.finished ? fmtTime(k.finishTime) : '<small>في السباق…</small>'}</td></tr>`).join('');
 }
 
 // خلفية القائمة: سيارتك في المرآب قرب خط البداية
@@ -1868,12 +1900,12 @@ function startSolo() {
   }
   S.run = { type: 'race' };
   const arena = courseById(course).kind === 'arena';
-  const opts = { teams: teamsOn(arena), bmode: S.bmode, gspeed: S.gspeed };
+  const opts = { teams: teamsOn(arena), bmode: S.bmode, gspeed: S.gspeed, rmode: S.rmode };
   startRace(assignTeams(arena ? [me, ...botRoster([me], 5)] : grid(), opts.teams), false, course, opts);
 }
 
 // الراية والكرة بفريقين دائماً، والوحش بلا فرق
-const teamsOn = (arena) => (arena && S.bmode === 'monster' ? false : S.teams || (arena && (S.bmode === 'flag' || S.bmode === 'ball')));
+const teamsOn = (arena) => ((arena ? S.bmode === 'monster' : S.rmode === 'knock') ? false : S.teams || (arena && (S.bmode === 'flag' || S.bmode === 'ball')));
 
 // ---------- الكأس ----------
 function cupRace() {
@@ -1947,15 +1979,18 @@ function renderCoursePicker(el, readonly) {
   const optRow = (label, items) => `<div class="popts"><span>${label}</span><div class="pbtns${items.length === 3 ? ' three' : items.length === 5 ? ' five' : ''}">${items.map(([k, v, t, on]) => `<button class="popt ${on ? 'sel' : ''}" data-k="${k}" data-v="${v}" ${readonly ? 'disabled' : ''}>${t}</button>`).join('')}</div></div>`;
   let opts = arena ? optRow('نوع المعركة', [['bmode', 'points', '🎯 نقاط', S.bmode === 'points'], ['bmode', 'lives', '❤️ أرواح', S.bmode === 'lives'], ['bmode', 'flag', '🚩 الراية', S.bmode === 'flag'], ['bmode', 'ball', '⚽ كرة', S.bmode === 'ball'], ['bmode', 'monster', '👹 الوحش', S.bmode === 'monster']])
     : optRow('سرعة السباق', [['gspeed', 'slow', '🐢 هادئة', S.gspeed === 'slow'], ['gspeed', 'normal', '🚗 عادية', S.gspeed === 'normal'], ['gspeed', 'fast', '🚀 سريعة', S.gspeed === 'fast']]);
+  const knock = tab === 'race' && S.rmode === 'knock';
+  if (tab === 'race') opts = optRow('نوع السباق', [['rmode', 'laps', '🏁 لفات', !knock], ['rmode', 'knock', '🔥 إقصاء', knock]]) + opts;
   if (adv) opts = '';
   if (solo && tab !== 'time' && !trip && !adv) opts += optRow('المنافسون', [['diff', 'easy', '😊 سهل', S.diff === 'easy'], ['diff', 'normal', '🙂 متوسط', S.diff === 'normal'], ['diff', 'hard', '😈 صعب', S.diff === 'hard']]);
-  if ((tab === 'race' || arena) && !mon) opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
+  if (knock) opts += `<p class="phint">🔥 لا لفات ولا خط نهاية: بعد ${AR(KO_FIRST)} ثانية يخرج صاحب المركز الأخير، ثم يخرج واحد كل ${AR(KO_EVERY)} ثانية. آخر من يبقى يفوز.</p>`;
+  if ((tab === 'race' || arena) && !mon && !knock) opts += optRow('اللعب', [['teams', '0', '👤 كلٌّ لنفسه', !S.teams && !flagMode], ['teams', '1', '👥 فريقان', S.teams || flagMode]]);
   if (arena && S.bmode === 'points') opts += `<p class="phint">🎯 كل إصابة لخصم = نقطة. من يُصاب يدور ثم يكمل فوراً مع حماية قصيرة، ولا أحد يخرج من المعركة. أول من يصل ${AR(POINTS_TO_WIN)} نقاط يفوز (والفريق ${AR(TEAM_POINTS_TO_WIN)}).</p>`;
   if (arena && S.bmode === 'lives') opts += `<p class="phint">❤️ لكل متسابق ${AR(LIVES)} أرواح. كل إصابة تُفقده روحاً، وآخر من يبقى يفوز.</p>`;
   if (mon) opts += `<p class="phint">👹 أحدكم وحش بسيارة ضخمة، والبقية تهرب أو تتعاون عليه، ثم ينتقل الدور. الوحش: +٢ لكل من يمسكه. البقية: +١ لكل إصابة فيه، و+٢ لمن ينجو، و+٣ لمن يهزمه.</p>`;
   else if (arena && S.bmode === 'ball') opts += `<p class="phint">⚽ ${TEAMS[0].icon} ${TEAMS[0].name} ضد ${TEAMS[1].icon} ${TEAMS[1].name}: ادفع الكرة العملاقة إلى مرمى الخصم، وأسلحتك تقذفها أيضاً. أول فريق يسجّل ${AR(GOALS_TO_WIN)} أهداف يفوز.</p>`;
   else if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
-  else if (S.teams && !mon && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
+  else if (S.teams && !mon && !knock && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
   if (trip) opts += `<p class="phint">🗺️ مراحل تأخذك من الكثبان إلى مدينة المستقبل، ولكل مرحلة هدف. نجمة واحدة تفتح المرحلة التالية، وكل نجمة جديدة بـ١٥ ديناراً. <b class="starsum">⭐ ${AR(totalStars())}/${AR(MAX_STARS)}</b></p>`;
   if (adv) opts += `<p class="phint">🧭 عالم مفتوح تتجول فيه بحرية: قابل أبطال الحكايات، وأنجز مهماتهم، واستعد الفوانيس السبعة، ثم واجه الغول! <b class="starsum">🏮 ${AR(lanternCount())}/${AR(LANTERNS)} · 🎁 ${AR(progress.tales.chests.length)}/${AR(CHESTS)}</b></p>`;
   if (tab === 'cup') opts += '<p class="phint">🏆 سباقات متتالية تجمع فيها النقاط: ١٠ للأول ثم ٨ و٦ و٥ و٤ و٣، وفي النهاية حفل تتويج وجائزة كبيرة.</p>';
@@ -1990,6 +2025,7 @@ function renderCoursePicker(el, readonly) {
     if (b.dataset.k === 'gspeed') { S.gspeed = b.dataset.v; localStorageSet('rimal-gspeed', S.gspeed); buildSpeedPicker(); }
     else if (b.dataset.k === 'diff') { S.diff = b.dataset.v; localStorageSet('rimal-diff', S.diff); buildDiffPicker(); }
     else if (b.dataset.k === 'teams') { S.teams = b.dataset.v === '1'; localStorageSet('rimal-teams', S.teams ? '1' : '0'); if (!S.teams && (S.bmode === 'flag' || S.bmode === 'ball')) { S.bmode = 'points'; localStorageSet('rimal-bmode', 'points'); fitCourse('arena'); } }
+    else if (b.dataset.k === 'rmode') { S.rmode = b.dataset.v; localStorageSet('rimal-rmode', S.rmode); }
     else { S.bmode = b.dataset.v; localStorageSet('rimal-bmode', S.bmode); fitCourse('arena'); }
     renderCoursePicker(el, readonly);
     if (net.isHost) broadcastLobby();
@@ -2008,7 +2044,7 @@ function renderCoursePicker(el, readonly) {
     renderCoursePicker(el, readonly);
     audio.init(); audio.play('click');
   }));
-  if (solo) $('select-go').textContent = trip ? 'ابدأ المرحلة! 🗺️' : adv ? 'إلى المغامرة! 🧭' : tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'ball' ? 'ابدأ المباراة! ⚽' : mon ? 'أطلق الوحش! 👹' : S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : 'ابدأ السباق! 🏁';
+  if (solo) $('select-go').textContent = trip ? 'ابدأ المرحلة! 🗺️' : adv ? 'إلى المغامرة! 🧭' : tab === 'cup' ? 'ابدأ الكأس! 🏆' : tab === 'time' ? 'تحدَّ الزمن! ⏱️' : arena ? (S.bmode === 'ball' ? 'ابدأ المباراة! ⚽' : mon ? 'أطلق الوحش! 👹' : S.bmode === 'flag' ? 'ابدأ اخطف الراية! 🚩' : 'ابدأ المعركة! ⚔️') : knock ? 'ابدأ الإقصاء! 🔥' : 'ابدأ السباق! 🏁';
 }
 
 function selectCourse(id) {
@@ -2216,7 +2252,7 @@ function renderLobby(info = {}) {
 
 function broadcastLobby() {
   if (!net.isHost) return;
-  net.send({ t: 'lobby', players: S.lobby, bots: S.botCount, racing: S.racing, course: S.courseId, teams: S.teams, bmode: S.bmode, gspeed: S.gspeed }, false);
+  net.send({ t: 'lobby', players: S.lobby, bots: S.botCount, racing: S.racing, course: S.courseId, teams: S.teams, bmode: S.bmode, gspeed: S.gspeed, rmode: S.rmode }, false);
   if (S.mode === 'lobby') renderLobby();
 }
 
@@ -2224,7 +2260,7 @@ function hostStart() {
   if (!net.isHost) return;
   audio.init();
   const humans = S.lobby.slice(0, MAX_PLAYERS);
-  const opts = { teams: teamsOn(courseById(S.courseId).kind === 'arena'), bmode: S.bmode, gspeed: S.gspeed, wx: rollWeather() };
+  const opts = { teams: teamsOn(courseById(S.courseId).kind === 'arena'), bmode: S.bmode, gspeed: S.gspeed, wx: rollWeather(), rmode: S.rmode };
   const roster = assignTeams([...humans, ...botRoster(humans, Math.min(S.botCount, MAX_PLAYERS - humans.length))], opts.teams);
   S.racing = true;
   net.send({ t: 'start', roster, course: S.courseId, opts }, false);
@@ -2264,7 +2300,7 @@ net.onMessage = (m) => {
       S.lobby = Array.isArray(m.players) ? m.players : [];
       S.botCount = m.bots | 0;
       S.teams = !!m.teams; S.bmode = BMODES.includes(m.bmode) ? m.bmode : 'points';
-      if (GSPEED[m.gspeed]) S.gspeed = m.gspeed;
+      if (GSPEED[m.gspeed]) S.gspeed = m.gspeed; S.rmode = m.rmode === 'knock' ? 'knock' : 'laps';
       if (m.course && m.course !== S.courseId) { S.courseId = courseById(m.course).id; if (S.mode === 'lobby') startDemo(); }
       if (S.mode === 'race' && !m.racing) { S.mode = 'lobby'; enterLobby(); }
       if (S.mode === 'lobby') renderLobby(m);
@@ -2274,7 +2310,7 @@ net.onMessage = (m) => {
       if (net.isHost || !Array.isArray(m.roster)) return;
       if (!m.roster.find((r) => r.id === net.id)) return; // لست في هذا السباق
       S.courseId = courseById(m.course).id;
-      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && BMODES.includes(m.opts.bmode) ? m.opts.bmode : 'points', wx: m.opts && cleanWeather(m.opts.wx), gspeed: m.opts && GSPEED[m.opts.gspeed] ? m.opts.gspeed : 'normal' });
+      startRace(m.roster, false, S.courseId, { teams: !!(m.opts && m.opts.teams), bmode: m.opts && BMODES.includes(m.opts.bmode) ? m.opts.bmode : 'points', wx: m.opts && cleanWeather(m.opts.wx), gspeed: m.opts && GSPEED[m.opts.gspeed] ? m.opts.gspeed : 'normal', rmode: m.opts && m.opts.rmode === 'knock' ? 'knock' : 'laps' });
       break;
     case 'left': removeKart(m.id); break;
     case 'ball': if (!S.demo && isBall() && MODE && !isAuth()) MODE.receive(m); break;
@@ -2322,7 +2358,8 @@ net.onMessage = (m) => {
       }
       else if (m.k === 'out') {
         const k = S.karts.get(m.id);
-        if (k && !k.out) { k.out = true; k.outTime = m.time; fx.explode(k.pos.clone().setY(1), 0xff5a1a); soundAt(k.pos, 'boom'); }
+        if (k && isKnock()) { S.koNext = S.raceT + KO_EVERY; S.koBeep = 9; if (!k.out) knockedOut(k, [...S.karts.values()].filter((o) => !o.out && o !== k).length); if (k === S.me && !k.out) { showMsg('خرجت من السباق! 🔥', 'hit'); audio.play('boom'); } }
+        if (k && !k.out) { k.out = true; k.outTime = m.time; k.item = null; k.rolling = 0; fx.explode(k.pos.clone().setY(1), 0xff5a1a); soundAt(k.pos, 'boom'); }
       } else if (m.k === 'box') boxes.take(m.i);
       else if (m.k === 'storm') applyStorm(m.from, m.prog);
       else if (m.k === 'pow') { const k = S.karts.get(m.id); if (k && !k.owned && Number.isFinite(m.x) && Number.isFinite(m.z)) powers.burst(k.id, k.char, m.x, m.z); }

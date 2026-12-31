@@ -1,6 +1,6 @@
 // حلبة السباق: منحنى مغلق + الطريق + بيئة المكان وديكوره
 import * as THREE from '../lib/three.module.min.js';
-import { rng, canvasTex, textTexture, Builder } from './scenery.js';
+import { rng, canvasTex, textTexture, Builder, crowd } from './scenery.js';
 import { Cut } from './cuts.js';
 import { HeightField, roadHeights } from './terrain.js';
 import { PLACES } from './places.js';
@@ -347,7 +347,7 @@ export class Track {
         const f = new THREE.Mesh(flagGeo, flagMats[q++ % cols.length]); f.position.set(x, 7, z); f.rotation.y = 0.6; this.group.add(f);
       }
     }
-    // الجمهور: جسم ورأس لكل مشجّع في عملية رسم واحدة لكل جزء
+    // المدرجات والجمهور
     const rows = this.theme.scenery === 'souq' ? 2 : 4, spots = [], r0 = rng(77);
     const stand = new THREE.MeshLambertMaterial({ color: 0x7a5a3c });
     for (let i = -26; i <= 26; i++) {
@@ -357,17 +357,10 @@ export class Track {
         const lat = (LIMIT + 3.6 + j * 1.5) * s, y = 1 + j * 0.75;
         const bx = new THREE.Mesh(new THREE.BoxGeometry(1.5, y + 3, 3.1), stand);
         bx.position.set(p.x + r.x * lat, y / 2 - 1.5, p.z + r.z * lat); bx.rotation.y = Math.atan2(t.x, t.z); this.group.add(bx);
-        for (const o of [-0.8, 0.5]) if (r0() > 0.18) spots.push([p.x + r.x * lat + t.x * (o + r0() * 0.4), y, p.z + r.z * lat + t.z * (o + r0() * 0.4)]);
+        for (const o of [-0.8, 0.5]) if (r0() > 0.18) spots.push([p.x + r.x * lat + t.x * (o + r0() * 0.4), y, p.z + r.z * lat + t.z * (o + r0() * 0.4), Math.atan2(-r.x * s, -r.z * s)]);
       }
     }
-    const body = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.34, 0.75, 2, 6), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), spots.length);
-    const head = new THREE.InstancedMesh(new THREE.SphereGeometry(0.27, 6, 5), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), spots.length);
-    const m4 = new THREE.Matrix4(), c = new THREE.Color(), wear = [0xffffff, 0xf5efe0, 0xffffff, 0x1b1b1b, 0xd62828, 0x3a86ff, 0xf2c14e, 0x7b2cbf, 0x2a9d8f], skins = [0xc68642, 0xa86b3c, 0xe0ac69, 0x8d5524, 0xffffff];
-    spots.forEach((a, i) => {
-      m4.makeTranslation(a[0], a[1] + 0.7, a[2]); body.setMatrixAt(i, m4); body.setColorAt(i, c.set(wear[Math.floor(r0() * wear.length)]));
-      m4.makeTranslation(a[0], a[1] + 1.55, a[2]); head.setMatrixAt(i, m4); head.setColorAt(i, c.set(skins[Math.floor(r0() * skins.length)]));
-    });
-    for (const m of [body, head]) { m.userData.keep = true; m.userData.noShadow = true; m.computeBoundingSphere(); this.group.add(m); }
+    crowd(this.group, spots, r0, [0xffffff, 0xf5efe0, 0xffffff, 0x1b1b1b, 0xb02a2a, 0x2f66b8, 0xd8a83c, 0x64309a, 0x2a857a, 0xd9cdb8]);
   }
 
   buildStartGate() {

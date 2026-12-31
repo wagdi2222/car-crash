@@ -488,6 +488,33 @@ export class Builder {
 
 // دمج الأجسام الثابتة ذات المادة نفسها في جسم واحد لتقليل عدد عمليات الرسم
 // (مهم جداً للساحات الكبيرة وللجوال)
+// ---------- الجمهور: أشخاص بثياب وأغطية رأس، يلوّحون ويصفّقون ----------
+// spots: [س، ص، ع، زاوية النظر]. ست عمليات رسم للجمهور كله
+export function crowd(group, spots, r, wear) {
+  const part = (list) => {
+    const P = [], N = []; for (const [g, x, y, z, rx = 0, rz = 0] of list) { const q = g.index ? g.toNonIndexed() : g; q.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)), new THREE.Vector3(1, 1, 1))); P.push(...q.attributes.position.array); N.push(...q.attributes.normal.array); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); return g;
+  };
+  const tube = (a, b, h, n = 6) => new THREE.CylinderGeometry(a, b, h, n, 1, true), robe = () => { const g = new THREE.LatheGeometry([[0.3, 0], [0.25, 0.75], [0.27, 1.3], [0.22, 1.52], [0.08, 1.6]].map((p) => new THREE.Vector2(p[0], p[1])), 7); g.scale(1, 1, 0.72); return g; };
+  const ball = (q, a = 7, b = 5) => new THREE.SphereGeometry(q, a, b);
+  const S = Math.sin, C = Math.cos, arm = (s, a) => [tube(0.055, 0.08, 0.6, 5), s * (0.24 + S(a) * 0.3), 1.46 + C(a) * 0.3, 0, 0, -s * a], hand = (s, a) => [ball(0.065, 5, 3), s * (0.24 + S(a) * 0.64), 1.46 + C(a) * 0.64, 0];
+  const clap = (s) => [tube(0.055, 0.08, 0.52, 5), s * 0.17, 1.22, 0.24, 1.35, s * 0.3], face = [[ball(0.17), 0, 1.79, 0.02], [tube(0.07, 0.08, 0.14, 5), 0, 1.62, 0]];
+  const geos = [
+    [part([[robe(), 0, 0, 0], arm(1, 0.42), arm(-1, 0.42)]), part([...face, hand(1, 0.42), hand(-1, 0.42)])], // يلوّح بيديه
+    [part([[robe(), 0, 0, 0], clap(1), clap(-1)]), part([...face, [ball(0.07, 5, 3), 0.06, 1.24, 0.5], [ball(0.07, 5, 3), -0.06, 1.24, 0.5]])], // يصفّق
+  ];
+  const drape = part([[new THREE.SphereGeometry(0.2, 8, 4, 0, 6.2832, 0, 1.35), 0, 1.8, -0.01], [new THREE.CylinderGeometry(0.19, 0.27, 0.36, 8, 1, true, 1.75, 2.8), 0, 1.64, -0.03]]);
+  const wrap = part([[new THREE.SphereGeometry(0.195, 8, 4, 0, 6.2832, 0, 1.1), 0, 1.81, 0], [new THREE.TorusGeometry(0.15, 0.05, 4, 8), 0, 1.89, 0, Math.PI / 2]]);
+  for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)), t = spots[i]; spots[i] = spots[j]; spots[j] = t; } // ترتيب عشوائي حتى تخفّ الأعداد بالتساوي
+  const skins = [0xc68642, 0xa86b3c, 0xe0ac69, 0x8d5524, 0xd8a070], hats = [0xffffff, 0xf7f3ea, 0xc43a3a, 0xffffff, 0x1c1c20, 0x2a5a8a, 0x6d3a7a], c = new THREE.Color(), o = new THREE.Object3D(), half = Math.floor(spots.length / 2);
+  const all = [[0, half], [half, spots.length]].map(([a, b], n) => { const L = spots.slice(a, b); return { L, m: [...geos[n], n ? wrap : drape].map((g) => new THREE.InstancedMesh(g, null, L.length)) }; });
+  const mats = [0, 1, 2].map((k) => kinded(new THREE.MeshLambertMaterial({ color: 0xffffff, side: k === 2 ? THREE.DoubleSide : THREE.FrontSide }), 'crowd'));
+  for (const { L, m } of all) {
+    L.forEach((p, i) => { const s = 1.12 + r() * 0.2; o.position.set(p[0], p[1], p[2]); o.rotation.set(0, p[3] + (r() - 0.5) * 0.7, 0); o.scale.set(s, s, s); o.updateMatrix(); const col = [wear[Math.floor(r() * wear.length)], skins[Math.floor(r() * skins.length)], hats[Math.floor(r() * hats.length)]]; m.forEach((q, k) => { q.setMatrixAt(i, o.matrix); q.setColorAt(i, c.set(col[k])); }); });
+    m.forEach((q, k) => { q.material = mats[k]; q.userData.keep = q.userData.noShadow = true; q.userData.full = L.length; q.computeBoundingSphere(); group.add(q); });
+  }
+}
+
 export function mergeStatic(group, cellSize = 0) {
   group.updateMatrixWorld(true);
   const buckets = new Map(), wp = new THREE.Vector3();

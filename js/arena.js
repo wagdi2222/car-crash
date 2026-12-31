@@ -1,6 +1,6 @@
 // ساحات المعركة: مساحات واسعة بممرات وأسوار وعوائق ومنحدرات قفز
 import * as THREE from '../lib/three.module.min.js';
-import { rng, canvasTex, star8, textTexture, Builder } from './scenery.js';
+import { rng, canvasTex, star8, textTexture, Builder, crowd } from './scenery.js';
 import { kinded, tiered, waterMat } from './gfx.js';
 import { buildEnvironment, holedPlane, padTexture, rampGeometry, rampTexture } from './track.js';
 import { talesLayout } from './tales.js';
@@ -649,12 +649,9 @@ const LAYOUTS = {
     const stand = L(0xc9a273), seats = [], r = b.r;
     for (const s of [-1, 1]) for (let j = 0; j < 5; j++) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(X * 2, 2 + j * 1.8, 3.4), stand); m.position.set(0, 1 + j * 0.9, s * (Z + 7 + j * 3.4)); a.group.add(m);
-      for (let x = -X + 2; x < X - 2; x += 2.3) if (r() > 0.22) seats.push([x + r() * 0.8, 2 + j * 1.8, s * (Z + 7 + j * 3.4)]);
+      for (let x = -X + 2; x < X - 2; x += 2.3) if (r() > 0.22) seats.push([x + r() * 0.8, 2 + j * 1.8, s * (Z + 7 + j * 3.4), s > 0 ? Math.PI : 0]);
     }
-    const bd = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.42, 0.9, 1, 5), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), seats.length), hd = new THREE.InstancedMesh(new THREE.SphereGeometry(0.34, 5, 4), kinded(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'crowd'), seats.length);
-    const m4 = new THREE.Matrix4(), c = new THREE.Color(), wear = [0xe63946, 0xffffff, 0x3a86ff, 0xffffff, 0xf2c14e, 0x1b1b1b], skins = [0xc68642, 0xa86b3c, 0xe0ac69, 0x8d5524];
-    seats.forEach((q, i) => { bd.setMatrixAt(i, m4.makeTranslation(q[0], q[1] + 0.8, q[2])); bd.setColorAt(i, c.set(wear[Math.floor(r() * 6)])); hd.setMatrixAt(i, m4.makeTranslation(q[0], q[1] + 1.8, q[2])); hd.setColorAt(i, c.set(skins[Math.floor(r() * 4)])); });
-    for (const m of [bd, hd]) { m.userData.keep = m.userData.noShadow = true; m.computeBoundingSphere(); a.group.add(m); }
+    crowd(a.group, seats, r, [0xe63946, 0xffffff, 0x3a86ff, 0xffffff, 0xf2c14e, 0x1b1b1b]);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const x = sx * (X + 14), z = sz * (Z + 16), p = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.3, 40, 10), L(0x8a8f98)); p.position.set(x, 20, z); a.group.add(p);
       const h = new THREE.Mesh(new THREE.BoxGeometry(12, 6, 1.4), new THREE.MeshBasicMaterial({ color: 0xfff6dd })); h.position.set(x, 41, z); h.rotation.y = Math.atan2(-x, -z); a.group.add(h);

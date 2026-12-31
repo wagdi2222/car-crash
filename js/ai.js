@@ -65,7 +65,7 @@ export class Bot {
         const it = k.item;
         if (it === 'missile' || it === 'jar' || it === 'dagger') {
           for (const o of karts.values()) {
-            if (o === k) continue;
+            if (o === k || o.out) continue;
             const dp = o.prog - k.prog;
             if (dp > 3 && dp < 40) { fire = true; break; }
           }

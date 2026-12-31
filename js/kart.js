@@ -3,7 +3,7 @@ import * as THREE from '../lib/three.module.min.js';
 import { mergeStatic } from './scenery.js';
 import { glowTexture, U } from './gfx.js';
 import { buildDriver, buildRacer } from './looks.js';
-import { BODIES, OWN_BODY, carModel, wheelModel } from './cars.js';
+import { BODIES, OWN_BODY, carModel, wheelModel, farModel, farWheel } from './cars.js';
 
 // st = [السرعة، التسارع، التحكم] من ١ إلى ٥
 export const CHARS = [
@@ -144,7 +144,8 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
     trim: STD(kind === 'lamp' ? 0xe2a92e : new THREE.Color(ch.trim).multiplyScalar(0.85), { roughness: 0.3, metalness: 0.75 }), screen: new THREE.MeshBasicMaterial({ color: 0x2f7fb0 }) };
   for (const k of ['paint', 'glass', 'tint', 'chrome', 'trim']) M[k].onBeforeCompile = calm; M.dark.onBeforeCompile = meshy;
   const wear = { uDmg: { value: 0 }, uDs: { value: Math.random() * 7 }, uNoise: U.uNoise }; paint.onBeforeCompile = worn(wear);
-  for (const k in car.geos) { const m = add(car.geos[k], M[k], 0, 0, 0); m.userData.keep = true; m.castShadow = k === 'paint' || k === 'dark'; if (k === 'glass' || k === 'tint') m.renderOrder = k === 'glass' ? 2 : 1; }
+  const lod = [], FM = farModel(kind, open), FW = farWheel(car.style); // نسخة مخففة للسيارات البعيدة
+  for (const k in car.geos) { const m = add(car.geos[k], M[k], 0, 0, 0); lod.push([m, car.geos[k], FM[k] || null]); m.userData.keep = true; m.castShadow = k === 'paint' || k === 'dark'; if (k === 'glass' || k === 'tint') m.renderOrder = k === 'glass' ? 2 : 1; }
 
   // السائق في مقعده الأيسر، بحجم يناسب المقصورة
   const seat = new THREE.Group(), k = 0.8; if (open) { seat.scale.setScalar(k); seat.position.set(car.seat[0], car.seat[1] - 0.95 * k, car.seat[2] + 0.36 * k); } else seat.position.set(...car.seat); body.add(seat);
@@ -154,7 +155,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
   const wheels = [], W = wheelModel(car.style, !KART_GFX.coat), rubber = STD(0x141416, { roughness: 0.9 }), rim = STD(0xffffff, { vertexColors: true, roughness: 0.3, metalness: 0.75 }); rim.onBeforeCompile = calm;
   for (const q of car.wheels) {
     const w = new THREE.Group(), spin = new THREE.Group();
-    for (const [geo, mat] of [[W.tire, rubber], [W.rim, rim]]) { const m = new THREE.Mesh(geo, mat); m.userData.keep = true; if (q.x < 0) m.rotation.y = Math.PI; spin.add(m); }
+    for (const [geo, mat] of [[W.tire, rubber], [W.rim, rim]]) { const m = new THREE.Mesh(geo, mat); m.userData.keep = true; lod.push([m, geo, mat === rim ? FW.rim : FW.tire]); if (q.x < 0) m.rotation.y = Math.PI; spin.add(m); }
     w.add(spin); w.position.set(q.x, q.r, q.z); w.scale.set(0.5, q.r, q.r); w.children[0].children[0].castShadow = true;
     g.add(w); wheels.push(w);
   }
@@ -239,7 +240,7 @@ function buildModel(ch, pt = PAINTS[0], charI = 0, kind = 'falcon', open = false
   body.traverse((o) => { if (o.isMesh) mats.add(o.material); });
   g.children.forEach((c) => { if (wheels.includes(c)) c.traverse((o) => { if (o.isMesh) mats.add(o.material); }); });
   for (const m of mats) if (m.isMeshStandardMaterial) { m.userData.car = true; m.envMap = KART_GFX.env; }
-  return { g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, wear, rear: car.rear, seat, open, mats: [...mats] };
+  return { lod, g, body, face, headG, armsG, wheels, carpet, shield, orbit, amulet, shadow: sh, beam, tail, glow, paint, wear, rear: car.rear, seat, open, mats: [...mats] };
 }
 
 function nameSprite(text, color, title) {
@@ -270,7 +271,7 @@ export class Kart {
     this.blink = 1 + Math.random() * 4; this.joy = 0;
     const m = buildModel(ch, pt, this.char, (BODIES[bi - 1] || BODIES[own]).id, open);
     this.mesh = m.g; this.mesh.rotation.order = 'YXZ'; this.headG = m.headG; this.armsG = m.armsG; this.face = m.face;
-    Object.assign(this, { mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, wear: m.wear, glowMat: m.glow, paint: m.paint, mats: m.mats, rear: m.rear, seat: m.seat, openTop: !!m.open });
+    Object.assign(this, { lod: m.lod, far: false, mesh: m.g, body: m.body, wheels: m.wheels, carpetMesh: m.carpet, shieldMesh: m.shield, orbitMesh: m.orbit, amuletMesh: m.amulet, shadow: m.shadow, beam: m.beam, tailMat: m.tail, wear: m.wear, glowMat: m.glow, paint: m.paint, mats: m.mats, rear: m.rear, seat: m.seat, openTop: !!m.open });
     this.st = ch.st;
     scene.add(this.mesh); scene.add(this.shadow);
     if (!owned || bot) { this.label = nameSprite(name, 0xffffff, this.title); this.mesh.add(this.label); }
@@ -752,6 +753,12 @@ export class Kart {
     if (this.boostT > 0) this.glowMat.color.setRGB(3.2, 1.3, 0.35); else this.glowMat.color.setRGB(0.05, 0.02, 0.01);
   }
 
+  // تفاصيل كاملة عن قرب، ونسخة خفيفة عن بُعد
+  setFar(far) {
+    if (far === this.far) return; this.far = far;
+    for (const [m, near, low] of this.lod) if (low) m.geometry = far ? low : near; else m.visible = !far;
+  }
+
   // تعابير الوجه: رمش، ونظر نحو المنعطف، وفم يفتح فرحاً أو ألماً، وقماش يرفرف مع السرعة
   updateFace(dt, steer, joy) {
     if (!this.openTop) return; // خلف الزجاج سائق بخوذة سباق
@@ -768,7 +775,7 @@ export class Kart {
   }
 
   dispose(scene) {
-    scene.remove(this.mesh); scene.remove(this.shadow);
+    this.setFar(false); scene.remove(this.mesh); scene.remove(this.shadow);
     // تحرير ذاكرة السيارة (الأنسجة المشتركة بين السيارات تبقى)
     this.mesh.traverse((o) => {
       // الإطار مشترك بين كل السيارات: لو حُذف وأُعيد رسمه في الإطار الزمني نفسه لاختفى حتى نهاية السباق

@@ -219,7 +219,7 @@ const VERT = {
   // علم يرفرف
   flag: 'float gwv = uv.x; transformed.z += sin( uv.x * 7.0 - uTime * 7.0 + gWp0.x + gWp0.z ) * 0.42 * gwv; transformed.y += sin( uv.x * 5.0 - uTime * 5.0 ) * 0.12 * gwv;',
   // جمهور يقفز ويشجّع
-  crowd: 'float gph = gWp0.x * 1.7 + gWp0.z * 2.3; transformed.y += pow( abs( sin( uTime * 4.2 + gph ) ), 3.0 ) * 0.45; transformed.x += sin( uTime * 3.0 + gph ) * 0.08 * position.y;',
+  crowd: 'float gph = gWp0.x * 1.7 + gWp0.z * 2.3; transformed.y += pow( abs( sin( uTime * 4.2 + gph ) ), 3.0 ) * 0.45; transformed.x += sin( uTime * 3.0 + gph ) * 0.05 * position.y; transformed.x += sin( uTime * 7.0 + gph ) * 0.16 * max( position.y - 1.5, 0.0 ) * step( 0.24, abs( position.x ) );',
 };
 
 export function dress(mat, kind) {

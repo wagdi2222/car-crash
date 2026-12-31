@@ -510,3 +510,8 @@ body.touchmode.racing .emo { bottom: auto; top: 160px; right: 60px; }
 @media (max-width: 520px) { .pbtns.five { grid-template-columns: repeat(6, 1fr); } .pbtns.five .popt { grid-column: span 2; } .pbtns.five .popt:nth-child(n+4) { grid-column: span 3; } }
 body:not(.touchmode) .feed { top: 236px; }
 .arrowhud { top: max(46%, 278px); }
+
+/* الإقصاء: وميض أحمر على الأطراف حين تكون الأخير والوقت يوشك أن ينتهي */
+#hud::after { content: ''; position: fixed; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 90px 8px rgba(255, 40, 20, .6); transition: opacity .25s; }
+#hud.kohot::after { opacity: 1; animation: kohot .6s ease-in-out infinite alternate; }
+@keyframes kohot { from { opacity: .35; } to { opacity: 1; } }

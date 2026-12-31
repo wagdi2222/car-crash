@@ -19,6 +19,7 @@ export const FEATS = [
   { icon: '🛡️', name: 'صائد الوحوش', text: 'أصب الوحش ٢٠ مرة', k: 'slay', n: 20, d: 90 },
   { icon: '🌧️', name: 'صديق العواصف', text: 'أنهِ ٥ سباقات بين الثلاثة الأوائل رغم الطقس السيئ', k: 'rain', n: 5, d: 80 },
   { icon: '🌐', name: 'رفيق الدرب', text: 'العب ١٠ جولات مع أصدقائك', k: 'online', n: 10, d: 100 },
+  { icon: '🧗', name: 'آخر الصامدين', text: 'فز بخمسة سباقات إقصاء', k: 'knock', n: 5, d: 100 },
 ];
 export const featDone = (i) => (progress.stats[FEATS[i].k] || 0) >= FEATS[i].n;
 export const featCount = () => FEATS.filter((_, i) => featDone(i)).length;
