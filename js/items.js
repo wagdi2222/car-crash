@@ -63,11 +63,12 @@ function boxTexture(fake) {
   return t;
 }
 
+let boxGeo = null, boxMat = null; // مشتركة بين كل الحلبات
 export class Boxes {
   constructor(scene, spots) {
     this.scene = scene;
-    const geo = new THREE.BoxGeometry(2, 2, 2);
-    const mat = new THREE.MeshLambertMaterial({ map: boxTexture(), emissive: 0x3a2400, transparent: true, opacity: 0.92 });
+    const geo = boxGeo || (boxGeo = new THREE.BoxGeometry(2, 2, 2));
+    const mat = boxMat || (boxMat = new THREE.MeshLambertMaterial({ map: boxTexture(), emissive: 0x3a2400, transparent: true, opacity: 0.92 }));
     this.list = spots.map((p, i) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.copy(p);
@@ -104,8 +105,10 @@ export class Boxes {
 }
 
 // المقذوفات
-const geoCache = {};
-function projMesh(type) {
+const geoCache = {}, models = {};
+// نموذج واحد لكل سلاح، وكل قذيفة نسخة تشترك معه في المجسّم والمادة: لا بناء ولا تسرّب أثناء اللعب
+const projMesh = (type) => (models[type] || (models[type] = buildProj(type))).clone();
+function buildProj(type) {
   const g = new THREE.Group();
   if (type === 'missile') {
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 2, 8), new THREE.MeshLambertMaterial({ color: 0xeeeeee }));

@@ -918,7 +918,7 @@ function eliminate(k) {
 function updateKnock() {
   if (S.ended) return;
   const alive = ranking().filter((k) => !k.out), left = S.koNext - S.raceT, me = S.me, last = alive[alive.length - 1];
-  if (alive.length > 1 && left <= 0 && isAuth()) { knockedOut(last, alive.length - 1); eliminate(last); alive.pop(); S.koNext = S.raceT + KO_EVERY; }
+  if (alive.length > 1 && left <= 0 && isAuth()) { knockedOut(last, alive.length - 1); eliminate(last); alive.pop(); S.koNext = S.raceT + (alive.some((k) => !k.bot) ? KO_EVERY : 2); } // لا نُطيل المشاهدة إن لم يبقَ إلا الآليون
   else if (me && last === me && left < 5.9 && Math.ceil(left) !== S.koBeep && left > 0) { S.koBeep = Math.ceil(left); audio.play('beep'); if (S.koBeep === 5) toast('أنت الأخير! تجاوز أحداً قبل انتهاء الوقت 🔥', 2200); }
   if (alive.length > 1 || S.ended) return;
   S.ended = true; S.resultsT = 2.5;
