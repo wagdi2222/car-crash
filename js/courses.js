@@ -387,6 +387,27 @@ export const COURSES = [
       dunes: 0xdcab66,
     },
   },
+  {
+    id: 'isle', kind: 'arena', hidden: true, layout: 'isle', shape: 'circle', R: 385, name: 'جزيرة اللؤلؤ', place: 'جولة المغامرات', icon: '🏝️',
+    desc: 'منارة وقرية غوّاصين وحطام سفينة وحديقة مرجان وخليج قراصنة.', card: ['#21b6c4', '#0d4a7a'],
+    theme: {
+      sky: { top: [0.1, 0.4, 0.82], mid: [0.48, 0.78, 0.95], hor: [0.86, 0.95, 0.96], sun: [0.45, 0.6, 0.6], sunCol: [1.0, 0.97, 0.86] },
+      fog: [0xc4e4ec, 260, 1500],
+      hemi: [0xf4fbff, 0xb0a070, 1.2], sun: [0xfff2d6, 1.95], water: 0x1290aa,
+      ground: { base: '#f0dcb0', a: 'rgba(255,250,230,0.22)', b: 'rgba(170,140,90,0.12)', ripple: 'rgba(180,140,80,0.1)' },
+    },
+  },
+  {
+    id: 'jinn', kind: 'arena', hidden: true, layout: 'jinn', shape: 'circle', R: 385, name: 'وادي الجنّ', place: 'جولة المغامرات', icon: '🌙',
+    desc: 'وادٍ ليلي تضيئه الفطور والبلّورات، وفي آخره قصر ملك الجنّ.', card: ['#8a4be0', '#1a1046'],
+    theme: {
+      sky: { top: [0.05, 0.04, 0.2], mid: [0.2, 0.13, 0.42], hor: [0.48, 0.3, 0.62], sun: [-0.45, 0.5, 0.7], sunCol: [0.86, 0.9, 1.0], moon: true, stars: true },
+      fog: [0x3a2c60, 150, 950], night: true,
+      hemi: [0xc0b4ff, 0x4a3a78, 1.5], sun: [0xbcc8ff, 1.25],
+      ground: { base: '#5e5488', a: 'rgba(190,170,255,0.14)', b: 'rgba(20,10,50,0.2)', ripple: 'rgba(30,15,70,0.14)' },
+      dunes: 0x4a3f78,
+    },
+  },
 ];
 
 export const courseById = (id) => COURSES.find((c) => c.id === id) || COURSES[0];

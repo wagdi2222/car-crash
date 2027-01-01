@@ -21,7 +21,7 @@ import { Coins } from './coins.js';
 import { Stage } from './stage.js';
 import { STAGES, GOALS, MAX_STARS, starsOf, totalStars, isOpen, nextStage, starRow, reach, stageResult } from './journey.js';
 import { Hazards } from './hazards.js';
-import { Adventure, QUESTS, LANTERNS, CHESTS, questDone, questOpen, lanternCount } from './adventure.js';
+import { Adventure, LANDS, CHESTS, landById, questDone, questOpen, tokenCount, tokens, chestCount } from './adventure.js';
 import { OWN_BODY } from './cars.js';
 import { Powers, POWERS, Emotes, EMOTES } from './powers.js';
 import { FEATS, featDone, featCount, myTitle, titleText, cleanTitle, count, flush } from './feats.js';
@@ -257,7 +257,7 @@ const S = {
   camShake: 0, demoCamT: 0, demoFocus: 0,
   // نوع اللعب الفردي: سباق، كأس، ضد الوقت، معركة
   play: ['trip', 'adv', 'race', 'cup', 'time', 'arena'].includes(localStorageGet('rimal-play')) ? localStorageGet('rimal-play') : 'race',
-  cupId: 'sands', stageId: '', questId: '',
+  cupId: 'sands', stageId: '', questId: '', landId: landById(localStorageGet('rimal-land')).id,
   adv: null, // جولة المغامرات الجارية
   run: { type: 'race' }, // الجولة الجارية (وفيها حالة الكأس أو ضد الوقت)
   introT: 0, got: 0, rewarded: true, lapT: 0, laps: [], lastPos: -1,
@@ -389,7 +389,7 @@ function startRace(roster, demo = false, courseId = S.courseId, opts = null) {
     $('pause-menu').classList.add('hidden');
     if (adv) S.adv = new Adventure(advLinks());
     $('hud').classList.toggle('adv', adv);
-    audio.startMusic(adv ? 'desert' : isBattle() ? 'battle' : track.course.id === 'night' ? 'canyon' : track.theme.scenery);
+    audio.startMusic(adv ? landById(S.landId).music : isBattle() ? 'battle' : track.course.id === 'night' ? 'canyon' : track.theme.scenery);
     if (isTime()) setupTimeTrial();
     // إعادة الحلبة نفسها لا تحتاج إلى اللقطة الافتتاحية مرة أخرى
     const introKey = courseId + S.run.type + (S.run.st ? S.run.st.id : ''), sg = stageNow();
@@ -1906,8 +1906,8 @@ function startSolo() {
     return startRace(assignTeams(st.goal === 'time' ? [me] : duel ? [...botRoster([me], 1), me] : arena ? [me, ...botRoster([me], 5)] : grid(), false), false, st.course, opts);
   }
   if (S.play === 'adv') {
-    S.run = { type: 'adv' }; S.courseId = 'tales';
-    return startRace(assignTeams([me], false), false, 'tales', { teams: false, bmode: 'lives', gspeed: S.gspeed });
+    S.run = { type: 'adv' }; S.courseId = S.landId;
+    return startRace(assignTeams([me], false), false, S.landId, { teams: false, bmode: 'lives', gspeed: S.gspeed });
   }
   const course = S.play === 'time' && courseById(S.courseId).kind !== 'race' ? 'desert' : S.courseId;
   if (S.play === 'time') {
@@ -1976,10 +1976,10 @@ function pickStage() {
   if (i < 0 || !isOpen(i) || starsOf(S.stageId)) S.stageId = nextStage().id;
   selectCourse(STAGES.find((s) => s.id === S.stageId).course);
 }
-// الحلبة المختارة تناسب نوع اللعب (أرض الحكايات للمغامرات وحدها)
+// الحلبة المختارة تناسب نوع اللعب (عوالم المغامرات للمغامرات وحدها)
 function fitCourse(play) {
   const c = courseById(S.courseId), kind = play === 'arena' ? 'arena' : 'race';
-  if (play === 'trip') pickStage(); else if (play === 'adv') selectCourse('tales');
+  if (play === 'trip') pickStage(); else if (play === 'adv') selectCourse(S.landId);
   else if (kind === 'arena' && (S.bmode === 'ball') !== (c.only === 'ball')) selectCourse(S.bmode === 'ball' ? 'pitch' : 'fort');
   else if (c.kind !== kind || c.hidden) selectCourse(COURSES.find((e) => e.kind === kind).id);
 }
@@ -2008,7 +2008,11 @@ function renderCoursePicker(el, readonly) {
   else if (flagMode) opts += `<p class="phint">🚩 خذ الراية من وسط الساحة وأوصلها لقاعدة فريقك (الدائرة الملونة). من يُصاب تسقط منه الراية. أول فريق يسجّل ${AR(CAPS_TO_WIN)} مرات يفوز.</p>`;
   else if (S.teams && !mon && !knock && (tab === 'race' || arena)) opts += `<p class="phint">👥 فريق ${TEAMS[0].icon} ${TEAMS[0].name} ضد فريق ${TEAMS[1].icon} ${TEAMS[1].name}. أسلحتك لا تصيب زملاءك.${tab === 'race' ? ' نقاط الفريق = مجموع نقاط مراكز أعضائه.' : ''}</p>`;
   if (trip) opts += `<p class="phint">🗺️ مراحل تأخذك من الكثبان إلى مدينة المستقبل، ولكل مرحلة هدف. نجمة واحدة تفتح المرحلة التالية، وكل نجمة جديدة بـ١٥ ديناراً. <b class="starsum">⭐ ${AR(totalStars())}/${AR(MAX_STARS)}</b></p>`;
-  if (adv) opts += `<p class="phint">🧭 عالم مفتوح تتجول فيه بحرية: قابل أبطال الحكايات، وأنجز مهماتهم، واستعد الفوانيس السبعة، ثم واجه الغول! <b class="starsum">🏮 ${AR(lanternCount())}/${AR(LANTERNS)} · 🎁 ${AR(progress.tales.chests.length)}/${AR(CHESTS)}</b></p>`;
+  const land = landById(S.landId);
+  if (adv) {
+    opts += `<div class="lands">${LANDS.map((l) => `<button class="land ${l === land ? 'sel' : ''}" data-land="${l.id}" style="--a:${l.card[0]};--b:${l.card[1]}"><span>${l.icon}</span><b>${l.name}</b><small>${l.text}</small><i>${l.token.icon} ${AR(tokenCount(l))}/${AR(l.total)}${questDone(l.quests[l.total].id) ? ' 👑' : ''}</i></button>`).join('')}</div>`;
+    opts += `<p class="phint">${land.hint} <b class="starsum">🎁 ${AR(chestCount(land))}/${AR(CHESTS)}</b></p>`;
+  }
   if (tab === 'cup') opts += '<p class="phint">🏆 سباقات متتالية تجمع فيها النقاط: ١٠ للأول ثم ٨ و٦ و٥ و٤ و٣، وفي النهاية حفل تتويج وجائزة كبيرة.</p>';
   if (tab === 'time') opts += '<p class="phint">⏱️ وحدك في الحلبة مع ٣ بُسُط ريح. تسابق شبح أفضل محاولة لك، واكسر أزمنة الميداليات.</p>';
   html += `<div class="popts-box">${opts}</div><div class="pcards">`;
@@ -2019,11 +2023,11 @@ function renderCoursePicker(el, readonly) {
       <span class="ptxt"><b>${st.name}</b><small>${c.icon} ${c.name}</small><em>${open ? `${GOALS[st.goal].icon} ${GOALS[st.goal].text(st)}` : 'احصل على نجمة من المرحلة السابقة لتفتحها'}</em></span><span class="stars">${open ? starRow(n) : ''}</span></button>`;
     }).join('');
   } else if (adv) {
-    if (S.questId && !questOpen(QUESTS.find((q) => q.id === S.questId))) S.questId = '';
-    html += [{ id: '', icon: '🏜️', name: 'تجوّل حر', who: 'أرض الحكايات', goal: 'ادخل العالم وابحث عن المغامرات والكنوز بنفسك' }, ...QUESTS].map((q) => {
+    const sel = land.quests.find((q) => q.id === S.questId); if (!sel || !questOpen(sel)) S.questId = '';
+    html += [{ id: '', icon: land.icon, name: 'تجوّل حر', who: land.name, goal: 'ادخل العالم وابحث عن المغامرات والكنوز بنفسك' }, ...land.quests].map((q) => {
       const open = !q.id || questOpen(q), done = q.id && questDone(q.id);
-      return `<button class="pcard quest ${q.id === S.questId ? 'sel' : ''} ${open ? '' : 'locked'} ${q.boss ? 'boss' : ''}" data-quest="${q.id}" style="--a:${q.boss ? '#8a2be2' : '#e0a040'};--b:#5a2a7a" ${open ? '' : 'disabled'}><span class="pic">${open ? q.icon : '🔒'}</span>
-      <span class="ptxt"><b>${q.name}</b><small>${q.who}</small><em>${open ? q.goal : `تُفتح ومعك ${AR(q.need)} فوانيس`}</em></span>${done ? `<span class="medal">${q.boss ? '👑' : '🏮'}</span>` : ''}</button>`;
+      return `<button class="pcard quest ${q.id === S.questId ? 'sel' : ''} ${open ? '' : 'locked'} ${q.boss ? 'boss' : ''}" data-quest="${q.id}" style="--a:${q.boss ? '#8a2be2' : land.card[0]};--b:${q.boss ? '#5a2a7a' : land.card[1]}" ${open ? '' : 'disabled'}><span class="pic">${open ? q.icon : '🔒'}</span>
+      <span class="ptxt"><b>${q.name}</b><small>${q.who}</small><em>${open ? q.goal : `تُفتح ومعك ${tokens(land, q.need)}`}</em></span>${done ? `<span class="medal">${q.boss ? '👑' : land.token.icon}</span>` : ''}</button>`;
     }).join('');
   } else if (tab === 'cup') {
     html += CUPS.map((c) => `<button class="pcard ${c.id === S.cupId ? 'sel' : ''}" data-cup="${c.id}" style="--a:${c.card[0]};--b:${c.card[1]}"><span class="pic">${c.icon}</span>
@@ -2045,6 +2049,11 @@ function renderCoursePicker(el, readonly) {
     else { S.bmode = b.dataset.v; localStorageSet('rimal-bmode', S.bmode); fitCourse('arena'); }
     renderCoursePicker(el, readonly);
     if (net.isHost) broadcastLobby();
+    audio.init(); audio.play('click');
+  }));
+  el.querySelectorAll('.land').forEach((b) => b.addEventListener('click', () => {
+    S.landId = b.dataset.land; S.questId = ''; localStorageSet('rimal-land', S.landId); selectCourse(S.landId);
+    renderCoursePicker(el, readonly);
     audio.init(); audio.play('click');
   }));
   el.querySelectorAll('.ptab').forEach((b) => b.addEventListener('click', () => {

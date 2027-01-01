@@ -4,6 +4,7 @@ import { rng, canvasTex, star8, textTexture, Builder, crowd } from './scenery.js
 import { kinded, tiered, waterMat } from './gfx.js';
 import { buildEnvironment, holedPlane, padTexture, rampGeometry, rampTexture } from './track.js';
 import { talesLayout } from './tales.js';
+import { isleLayout, jinnLayout } from './lands.js';
 import { nileMats, obelisk, lotus, pylon, guardian, pyramid, cityTower, cityMats, billboard } from './places.js';
 
 const KR = 1.4; // نصف قطر السيارة للتصادم
@@ -224,7 +225,7 @@ export class Arena {
 
   // ---------- الخريطة المصغرة ----------
   drawMap(g, T, s) {
-    g.fillStyle = 'rgba(242,216,167,.55)'; g.strokeStyle = 'rgba(40,20,5,.75)'; g.lineWidth = 3;
+    g.fillStyle = this.course.hidden && this.theme.night ? 'rgba(128,108,200,.6)' : 'rgba(242,216,167,.55)'; g.strokeStyle = 'rgba(40,20,5,.75)'; g.lineWidth = 3;
     g.beginPath();
     if (this.shape === 'circle') { const [cx, cy] = T(0, 0); g.arc(cx, cy, this.R * s, 0, Math.PI * 2); }
     else { const [x0, y0] = T(this.hw, -this.hd); g.rect(x0, y0, this.hw * 2 * s, this.hd * 2 * s); }
@@ -286,6 +287,8 @@ function sandTex(base) {
 const LAYOUTS = {
   // عالم جولة المغامرات
   tales(a) { talesLayout(a, { sandTex, stoneTex, wallMesh, L }); },
+  isle(a) { isleLayout(a, { sandTex, stoneTex, L }); },
+  jinn(a) { jinnLayout(a, { sandTex, stoneTex, L }); },
   // ساحة القلعة: سور خارجي، حلقتا أسوار ببوابات، نافورة، أعمدة وصناديق
   fort(a) {
     const R = a.R, b = a.b, r = b.r, k = R / 150;

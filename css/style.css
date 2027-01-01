@@ -445,6 +445,15 @@ body:not(.racing) .mute { top: max(12px, env(safe-area-inset-top, 0px)); bottom:
 .ptabs.n6 { grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .ptabs.n6 .ptab { font-size: 13px; padding: 9px 2px; }
 @media (max-width: 560px) { .ptabs.n6 { grid-template-columns: repeat(3, 1fr); } }
+.lands { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.land { font: inherit; color: #fff; cursor: pointer; display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 8px; text-align: start; padding: 8px 10px; border-radius: 14px; border: 2px solid rgba(255, 255, 255, .25); background: linear-gradient(120deg, var(--a), var(--b)); box-shadow: inset 0 0 0 999px rgba(0, 0, 0, .3); }
+.land.sel { border-color: var(--gold); box-shadow: inset 0 0 0 999px rgba(0, 0, 0, .08), 0 0 0 3px rgba(242, 193, 78, .4); }
+.land span { grid-row: 1 / 4; font-size: 32px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
+.land b { font-size: 15px; line-height: 1.35; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+.land small { font-size: 11px; color: #ffe8a3; line-height: 1.4; }
+.land i { font-style: normal; font-size: 12px; font-weight: 700; }
+@media (max-width: 560px) { .land { grid-template-columns: 1fr; text-align: center; padding: 8px 4px; } .land span { grid-row: auto; font-size: 28px; line-height: 1.2; } .land b { font-size: 14px; } }
+@media (max-height: 500px) { .land { padding: 4px 10px; } .land small { display: none; } .land span { font-size: 26px; grid-row: 1 / 3; } }
 .pcard.quest.boss { box-shadow: 0 0 0 2px #b04cff inset; }
 .talk { position: fixed; z-index: 7; left: 50%; bottom: max(18px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(760px, calc(100% - 28px)); display: flex; align-items: center; gap: 14px; padding: 14px 18px; background: linear-gradient(180deg, rgba(48, 20, 66, .95), rgba(28, 12, 40, .97)); border: 3px solid var(--gold); border-radius: 22px; box-shadow: 0 10px 34px rgba(0, 0, 0, .5); animation: talkin .3s ease-out; }
 .talk.hidden { display: none; }
